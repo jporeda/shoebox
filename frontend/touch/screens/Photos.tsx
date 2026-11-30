@@ -2,10 +2,10 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { albumLabel, imgUrl, type ListParams, type PhotoSummary } from "../../src/api";
 import { useGridPinch } from "../../src/gridPinch";
 import { NewGrid, useNewGrid } from "../../src/GridNew";
-import { useAlbums, useEventInstances, useLongPress, useMedia, usePhotos, useRemembered, useUpdatePhotos, useYears } from "../../src/hooks";
+import { PAGE_SIZE, useAlbums, useEventInstances, useLongPress, useMedia, usePhotoPage, usePhotos, useYears } from "../../src/hooks";
+import { lastViewed } from "../listWindow";
 import { usePeople } from "../../src/peopleData";
-import { go, LAST_PHOTO_EVENT, openPhoto, photosHref } from "../route";
-import { DatePanel, EventPanel } from "../dating";
+import { go, LAST_PHOTO_EVENT, openPhoto, photosHref, photosPageHref } from "../route";
 import { Placeholder, plural, Sheet, StatusDot } from "../ui";
 
 const ids = (text?: string) => new Set((text ?? "").split(",").filter(Boolean).map(Number));
@@ -32,13 +32,27 @@ const STATUS: { value: ListParams["status"]; label: string }[] = [
   { value: "reviewed", label: "Dated" },
 ];
 
+const NOTHING = new Set<number>();
+
 // Scroll position per list, so coming back from a photo lands where you were.
 const scrollMemory = new Map<string, number>();
 
-/** The photo grid. `bare`: without the filter bar (a person's page, which has its own header). */
-export function Photos({ list, bare }: { list: ListParams; bare?: boolean }) {
-  const photos = usePhotos(list);
+/** The photo grid. A tap (or press and hold) opens the photo; dating, events and rotating happen
+ *  there, not here. `bare`: a person's (or twins') page, with its own header: no filter bar. */
+export function Photos({ list, bare, page }: { list: ListParams; bare?: boolean; page?: number }) {
+  // The Photos tab fetches only the 20 photos it shows (`page` given); a person's page shows (and
+  // fetches) them all.
+  const whole = usePhotos(list, !page);
+  const paged = usePhotoPage(list, page ?? 1, !!page);
+  const photos = page ? paged : whole;
+  const total = photos.data?.total ?? 0;
+  const pages = page ? Math.max(1, Math.ceil(total / PAGE_SIZE)) : 1;
+  const current = page ? Math.min(page, pages) : 1;
   const items = photos.data?.items ?? [];
+  const toPage = (n: number) => {
+    scrollMemory.delete(photosPageHref(list, n));
+    go(photosPageHref(list, n));
+  };
   const gridEl = useRef<HTMLDivElement>(null);
   const phone = useMedia("(max-width: 600px)");
   const wide = useMedia("(min-width: 1100px)");
@@ -50,28 +64,27 @@ export function Photos({ list, bare }: { list: ListParams; bare?: boolean }) {
   const perRow = pinch.cols ?? defaultCols;
   const rowHeight = pinch.width ? Math.max(48, (pinch.width - 2 * (perRow - 1)) / perRow / 1.3) : 110;
   const [filters, setFilters] = useState(false);
-  const [action, setAction] = useState<"" | "date" | "event">("");
-  const update = useUpdatePhotos();
-  const key = photosHref(list);
-  // Kept per list when you switch tabs and come back; a new filter starts a new selection.
-  const [selecting, setSelecting] = useRemembered(`t-selecting:${key}`, false);
-  const [selected, setSelected] = useRemembered(`t-selected:${key}`, new Set<number>());
-  const shownKey = useRef(key);
+  const key = photosPageHref(list, current);
 
   useLayoutEffect(() => {
     const el = gridEl.current;
     if (el && photos.data && !photos.isPlaceholderData) el.scrollTop = scrollMemory.get(key) ?? 0;
   }, [key, photos.data, photos.isPlaceholderData]);
-  useEffect(() => {
-    if (shownKey.current === key) return;
-    shownKey.current = key;
-    setSelected(new Set());
-    setSelecting(false);
-  }, [key]);
+  const here = useRef({ on: !!page, current, list });
+  here.current = { on: !!page, current, list };
   // Back from a photo: show (and briefly outline) the one you ended on, wherever swiping took you.
   useEffect(() => {
     const on = (e: Event) => {
       const id = (e as CustomEvent<number>).detail;
+      // The viewer says where in the list it ended.
+      const want = lastViewed.id === id ? Math.floor(lastViewed.index / PAGE_SIZE) + 1 : here.current.current;
+      if (here.current.on && want !== here.current.current) {
+        // Swiping in the photo went past this page: land on the page it's on.
+        history.replaceState(history.state, "", photosPageHref(here.current.list, want));
+        window.dispatchEvent(new HashChangeEvent("hashchange"));
+        window.setTimeout(() => window.dispatchEvent(new CustomEvent(LAST_PHOTO_EVENT, { detail: id })), 50);
+        return;
+      }
       requestAnimationFrame(() => {
         const grid = gridEl.current;
         const tile = grid?.querySelector<HTMLElement>(`[data-id="${id}"]`);
@@ -86,13 +99,9 @@ export function Photos({ list, bare }: { list: ListParams; bare?: boolean }) {
     return () => window.removeEventListener(LAST_PHOTO_EVENT, on);
   }, []);
 
-  const toggle = (id: number) =>
-    setSelected((prev) => {
-      const next = new Set(prev);
-      next.has(id) ? next.delete(id) : next.add(id);
-      return next;
-    });
-  const chosen = items.filter((p) => selected.has(p.id)).map((p) => p.id);
+  const open = (p: PhotoSummary) => {
+    if (!pinch.suppressed()) openPhoto({ id: p.id });
+  };
 
   return (
     <div className="t-photos">
@@ -104,39 +113,11 @@ export function Photos({ list, bare }: { list: ListParams; bare?: boolean }) {
         onScroll={(e) => scrollMemory.set(key, e.currentTarget.scrollTop)}
       >
         {look.on ? (
-          <NewGrid touchApp items={items} list={list} row={rowHeight} selected={selected} selecting={selecting}
-            onOpen={(p) => openPhoto({ id: p.id })}
-            onTap={(p) => {
-              if (pinch.suppressed()) return;
-              if (selecting) toggle(p.id);
-              else openPhoto({ id: p.id });
-            }}
-            onLongPress={(p) => {
-              if (pinch.suppressed()) return;
-              setSelecting(true);
-              toggle(p.id);
-            }}
-          />
-        ) : items.map((p) => (
-          <Tile
-            key={p.id}
-            p={p}
-            big={pinch.big}
-            selecting={selecting}
-            selected={selected.has(p.id)}
-            onTap={() => {
-              if (pinch.suppressed()) return;
-              if (selecting) toggle(p.id);
-              else openPhoto({ id: p.id });
-            }}
-            onLongPress={() => {
-              if (pinch.suppressed()) return;
-              setSelecting(true);
-              toggle(p.id);
-            }}
-          />
-        ))}
+          <NewGrid touchApp items={items} counts={page ? photos.data?.groups : undefined} list={list} row={rowHeight} selected={NOTHING} selecting={false}
+            onOpen={(p) => openPhoto({ id: p.id })} onTap={open} onLongPress={open} />
+        ) : items.map((p) => <Tile key={p.id} p={p} big={pinch.big} onOpen={() => open(p)} />)}
         {photos.isLoading && <Placeholder kind="grid" />}
+        {pages > 1 && <Pager page={current} pages={pages} total={total} onPage={toPage} />}
         {!photos.isLoading && items.length === 0 && (
           <p className="t-empty">
             {Object.values(list).some((v) => v !== undefined && v !== "album") ? (
@@ -152,60 +133,49 @@ export function Photos({ list, bare }: { list: ListParams; bare?: boolean }) {
           </p>
         )}
       </div>
-      {selecting && (
-        <div className="t-selbar">
-          <span className="t-selbar__count">{chosen.length ? plural(chosen.length, "photo") : "Tap photos"}</span>
-          <button className="t-btn" disabled={!chosen.length} onClick={() => setAction("date")}>
-            Date…
-          </button>
-          <button className="t-btn" disabled={!chosen.length} onClick={() => setAction("event")}>
-            Event…
-          </button>
-          <button className="t-btn t-btn--icon" disabled={!chosen.length} aria-label="Rotate left" onClick={() => update.mutate({ ids: chosen, rotate_by: 270 })}>
-            ⟲
-          </button>
-          <button className="t-btn t-btn--icon" disabled={!chosen.length} aria-label="Rotate right" onClick={() => update.mutate({ ids: chosen, rotate_by: 90 })}>
-            ⟳
-          </button>
-          <button className="t-btn t-btn--primary" onClick={() => (setSelecting(false), setSelected(new Set()))}>
-            Done
-          </button>
-        </div>
-      )}
-      <Sheet open={action === "date"} onClose={() => setAction("")} title={`Date ${plural(chosen.length, "photo")}`}>
-        <DatePanel ids={chosen} onDone={() => setAction("")} />
-      </Sheet>
-      <Sheet open={action === "event"} onClose={() => setAction("")} title={`Event for ${plural(chosen.length, "photo")}`}>
-        <EventPanel ids={chosen} onDone={() => setAction("")} />
-      </Sheet>
       <FilterSheet list={list} open={filters} onClose={() => setFilters(false)} />
     </div>
   );
 }
 
-function Tile({ p, big, selecting, selected, onTap, onLongPress }: {
-  p: PhotoSummary;
-  big: boolean;
-  selecting: boolean;
-  selected: boolean;
-  onTap: () => void;
-  onLongPress: () => void;
-}) {
-  const press = useLongPress(onLongPress, undefined, { anyPointer: true });
+/** Under the grid: Previous / Next, and which page this is (a list to jump to any page). */
+function Pager({ page, pages, total, onPage }: { page: number; pages: number; total: number; onPage: (n: number) => void }) {
+  const first = (page - 1) * PAGE_SIZE + 1;
+  const last = Math.min(page * PAGE_SIZE, total);
+  return (
+    <nav className="t-pager" aria-label="Pages">
+      <button className="t-btn" disabled={page <= 1} onClick={() => onPage(page - 1)} aria-label="Previous page">
+        ‹ Previous
+      </button>
+      <label className="t-pager__page">
+        <select value={page} onChange={(e) => onPage(Number(e.target.value))} aria-label={`Page ${page} of ${pages}, photos ${first} to ${last}`}>
+          {Array.from({ length: pages }, (_, i) => (
+            <option key={i} value={i + 1}>Page {i + 1} of {pages}</option>
+          ))}
+        </select>
+      </label>
+      <button className="t-btn" disabled={page >= pages} onClick={() => onPage(page + 1)} aria-label="Next page">
+        Next ›
+      </button>
+    </nav>
+  );
+}
+
+function Tile({ p, big, onOpen }: { p: PhotoSummary; big: boolean; onOpen: () => void }) {
+  const press = useLongPress(onOpen, undefined, { anyPointer: true });
   return (
     <button
-      className={`tile t-tile ${selected ? "is-selected" : ""} ${selecting ? "is-selecting" : ""}`}
+      className="tile t-tile"
       data-id={p.id}
       {...press.handlers}
       onClick={() => {
         if (press.consumeLongPress()) return;
-        onTap();
+        onOpen();
       }}
       aria-label={`${p.rel_path}${p.date_label ? `, ${p.date_label}` : ", no date"}`}
     >
       <img src={imgUrl(p.sha256, big ? "preview" : "thumb", p.rotation)} loading="lazy" alt="" draggable={false} />
       <StatusDot status={p.status} />
-      {selecting && <span className="t-tile__check" aria-hidden>{selected ? "✓" : ""}</span>}
     </button>
   );
 }

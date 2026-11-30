@@ -108,7 +108,7 @@ export function DateQueue({ q: chosen }: { q?: "untagged" | "inferred" }) {
               </button>
             </div>
             {p && p.id === current.id ? (
-              <DatePanel ids={[p.id]} photo={p} previous={before?.status === "reviewed" ? before.date_label : null} />
+              <DatePanel ids={[p.id]} photo={p} slot="queue" previous={before?.status === "reviewed" ? before.date_label : null} />
             ) : (
               <Placeholder kind="lines" />
             )}

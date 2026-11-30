@@ -4,7 +4,7 @@ import { albumLabel, api, imgUrl, type ListParams, type NearbyDate } from "./api
 import { DupCompare } from "./DupCompare";
 import { DateEventEditor, PlaceEditor } from "./Editor";
 import { AcceptGuesses, FaceLayer } from "./FaceLayer";
-import { useEventInstances, usePhotos, useSaveOnLeave, useUpdatePhotos } from "./hooks";
+import { usePhotos, useSaveOnLeave, useUpdatePhotos } from "./hooks";
 import { isTypingTarget } from "./keys";
 import { gridHref, navigate, navigateReplace, photoHref, rememberPhoto } from "./route";
 
@@ -17,8 +17,6 @@ export function PhotoView({ id, list }: { id: number; list: ListParams }) {
   const prev = idx > 0 ? items[idx - 1] : null;
   const next = idx >= 0 && idx < items.length - 1 ? items[idx + 1] : null;
   const p = detail.data;
-  const instances = useEventInstances();
-  const instance = instances.data?.find((i) => i.id === p?.event_instance_id);
 
   // Stepping between photos replaces the history entry, so Back returns to the grid (which then
   // scrolls to the last photo viewed) instead of walking back through every photo.
@@ -197,8 +195,7 @@ export function PhotoView({ id, list }: { id: number; list: ListParams }) {
           datePicker
           currentExactDay={/^\d{4}-\d{2}-\d{2}$/.test(p.trusted_label) ? p.trusted_label : null}
           initialDate={p.trusted_label}
-          initialKindId={instance?.kind_id ?? null}
-          initialEventLabel={instance?.label ?? null}
+          initialKindId={null /* a photo can have several events: the box adds one */}
           showRotate={false}
         />
         <PlaceEditor ids={[p.id]} current={{ location: p.location, country: p.country, state: p.state, city: p.city }} />

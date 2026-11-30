@@ -6,7 +6,7 @@ from typing import Any, Optional
 
 from sqlmodel import Session, select
 
-from . import editlog
+from . import editlog, places
 from .dates import PartialDate, parse_partial_date, with_months
 from .models import EventInstance, EventKind, Photo
 
@@ -79,6 +79,7 @@ def bulk_update(
     event_kind_id: Optional[int] = None,
     event_label: Optional[str] = None,
     event_instance_id: Optional[int] = None,
+    remove_event_ids: Optional[list[int]] = None,
     clear_event: bool = False,
     caption: Optional[str] = None,
     country: Optional[str] = None,
@@ -122,26 +123,29 @@ def bulk_update(
         for p in tagged:
             changes += date_changes(p, pd, source)
 
+    # Events are a set per photo: an event given is added to it, remove_event_ids taken out of it,
+    # clear_event empties it. Taking an event off leaves a date it gave alone (as clearing always has).
+    if inst is not None or remove_event_ids or clear_event:
+        drop = set(remove_event_ids or [])
+        for p in tagged:
+            now = [] if clear_event else [e for e in (p.event_ids or []) if e not in drop]
+            if inst is not None and inst.id not in now:
+                now.append(inst.id)
+            changes.append((p, "event_ids", now))
     if inst is not None:
         for p in tagged:
-            changes.append((p, "event_instance_id", inst.id))
             # An event with a known date dates photos that have no trusted date of their own.
             if pd is None and ev_date and (p.t_year is None or p.t_source == "event"):
                 changes += date_changes(p, ev_date, "event")
-    elif clear_event:
-        for p in tagged:
-            changes.append((p, "event_instance_id", None))
 
     if caption is not None:
         for p in tagged:
             changes.append((p, "caption", caption.strip() or None))
 
-    # Place: None leaves a field alone, "" clears it.
+    # Place: None leaves a field alone, "" clears it. Names, matched whatever their capitals; the
+    # photos point at them by id (places.py), and a new name is added in the same undoable edit.
     place = {"country": country, "state": state, "city": city, "location": location}
-    for field, value in place.items():
-        if value is not None:
-            for p in tagged:
-                changes.append((p, field, " ".join(value.split()) or None))
+    changes += places.set_changes(session, tagged, place)
 
     if rotate_by:
         if rotate_by % 90:
@@ -161,6 +165,8 @@ def bulk_update(
             parts.append("clear date")
         if inst:
             parts.append(f"event {inst.label}")
+        if remove_event_ids:
+            parts.append("remove event")
         if clear_event:
             parts.append("clear event")
         if caption is not None:

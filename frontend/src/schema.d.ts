@@ -97,6 +97,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/recent-years": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Recent Years
+         * @description Years set as an exact date (a year, a month of it, or a day), the most recently set first, from
+         *     the edit log (undone edits don't count): the Exact box's recent years and year list. Ranges,
+         *     decades and sets of months aren't exact, so they're left out.
+         */
+        get: operations["recent_years_api_recent_years_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/photos/{photo_id}": {
         parameters: {
             query?: never;
@@ -321,8 +343,9 @@ export interface paths {
         };
         /**
          * Locations
-         * @description Every location (general area) already used, most used first: suggestions for typing, so the
-         *     same area is always the same keyword.
+         * @description Every location (general area) on a photo now, the most recently set first (by anyone, from
+         *     the edit log; undone edits don't count), then the most used: the Location dropdown's order,
+         *     so the same area is always the same keyword.
          */
         get: operations["locations_api_locations_get"];
         put?: never;
@@ -333,6 +356,51 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/place-names": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Place Names
+         * @description Every location, country, state and city name, A–Z, with how many photos have it: the
+         *     desktop's Places page, for fixing typos and capitals once for every photo.
+         */
+        get: operations["place_names_api_place_names_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/place-names/{name_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete Place Name
+         * @description Remove a name no photo has any more (undoable).
+         */
+        delete: operations["delete_place_name_api_place_names__name_id__delete"];
+        options?: never;
+        head?: never;
+        /**
+         * Rename Place Name
+         * @description Rename a name on every photo with it (one undoable edit), or merge it into another.
+         */
+        patch: operations["rename_place_name_api_place_names__name_id__patch"];
+        trace?: never;
+    };
     "/api/places": {
         parameters: {
             query?: never;
@@ -341,10 +409,10 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Places
+         * List Places
          * @description Every place already used (country, state, city), most used first: suggestions for typing.
          */
-        get: operations["places_api_places_get"];
+        get: operations["list_places_api_places_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -470,6 +538,26 @@ export interface paths {
         };
         /** Stats */
         get: operations["stats_api_stats_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/twin-pairs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Twin Pairs
+         * @description Each pair of twins with "one of two" faces, named in one order ("Ana or Ben").
+         */
+        get: operations["twin_pairs_api_twin_pairs_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -778,6 +866,49 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/people/{person_id}/family": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Person Family
+         * @description Everyone related to this person, closest first: what people stated (either way round) and
+         *     what follows for certain from it (family.py).
+         */
+        get: operations["person_family_api_people__person_id__family_get"];
+        put?: never;
+        /**
+         * Add Relative
+         * @description State that someone (an existing person, or a new name) is this person's parent, child,
+         *     spouse, sibling or half-sibling. 409 if the family can't be like that, saying why.
+         */
+        post: operations["add_relative_api_people__person_id__family_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/relationships/{relationship_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove Relationship */
+        delete: operations["remove_relationship_api_relationships__relationship_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -889,6 +1020,8 @@ export interface components {
             event_label?: string | null;
             /** Event Instance Id */
             event_instance_id?: number | null;
+            /** Remove Event Ids */
+            remove_event_ids?: number[] | null;
             /**
              * Clear Event
              * @default false
@@ -1074,6 +1207,25 @@ export interface components {
             /** Confidence */
             confidence: number | null;
         };
+        /** FamilyIn */
+        FamilyIn: {
+            /**
+             * Relation
+             * @enum {string}
+             */
+            relation: "parent" | "child" | "grandparent" | "grandchild" | "great_grandparent" | "great_grandchild" | "spouse" | "sibling" | "half_sibling" | "aunt_uncle" | "niece_nephew" | "cousin" | "parent_in_law" | "child_in_law" | "sibling_in_law";
+            /** Other Id */
+            other_id?: number | null;
+            /** Name */
+            name?: string | null;
+        };
+        /** FamilyOut */
+        FamilyOut: {
+            /** Batch Id */
+            batch_id?: string | null;
+            /** Relatives */
+            relatives: components["schemas"]["RelativeOut"][];
+        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
@@ -1212,6 +1364,12 @@ export interface components {
             name?: string | null;
             /** Birth Year */
             birth_year?: number | null;
+            /** Birth Month */
+            birth_month?: number | null;
+            /** Birth Day */
+            birth_day?: number | null;
+            /** Maiden Name */
+            maiden_name?: string | null;
             /** Notes */
             notes?: string | null;
             /** Kind */
@@ -1225,6 +1383,12 @@ export interface components {
             name: string;
             /** Birth Year */
             birth_year: number | null;
+            /** Birth Month */
+            birth_month: number | null;
+            /** Birth Day */
+            birth_day: number | null;
+            /** Maiden Name */
+            maiden_name: string | null;
             /** Notes */
             notes: string | null;
             /**
@@ -1289,8 +1453,8 @@ export interface components {
             date_source: string | null;
             /** Confidence */
             confidence: number | null;
-            /** Event Instance Id */
-            event_instance_id: number | null;
+            /** Event Ids */
+            event_ids: number[];
             /** Event Label */
             event_label: string | null;
             /** Dup Group Id */
@@ -1355,6 +1519,18 @@ export interface components {
             total: number;
             /** Items */
             items: components["schemas"]["PhotoSummary"][];
+            /**
+             * Offset
+             * @default 0
+             */
+            offset?: number;
+            /**
+             * Groups
+             * @default {}
+             */
+            groups?: {
+                [key: string]: number;
+            };
         };
         /** PhotoSummary */
         PhotoSummary: {
@@ -1387,8 +1563,8 @@ export interface components {
             date_source: string | null;
             /** Confidence */
             confidence: number | null;
-            /** Event Instance Id */
-            event_instance_id: number | null;
+            /** Event Ids */
+            event_ids: number[];
             /** Event Label */
             event_label: string | null;
             /** Dup Group Id */
@@ -1399,6 +1575,36 @@ export interface components {
             width: number | null;
             /** Height */
             height: number | null;
+        };
+        /** PlaceNameIn */
+        PlaceNameIn: {
+            /** Name */
+            name: string;
+            /**
+             * Merge
+             * @default false
+             */
+            merge?: boolean;
+        };
+        /** PlaceNameOut */
+        PlaceNameOut: {
+            /** Id */
+            id: number;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "location" | "country" | "state" | "city";
+            /** Name */
+            name: string;
+            /** Photos */
+            photos: number;
+        };
+        /** PlaceNameResult */
+        PlaceNameResult: {
+            /** Batch Id */
+            batch_id: string | null;
+            name: components["schemas"]["PlaceNameOut"];
         };
         /** PlaceOut */
         PlaceOut: {
@@ -1417,6 +1623,23 @@ export interface components {
             face_ids: number[];
             /** Person Id */
             person_id?: number | null;
+        };
+        /** RelativeOut */
+        RelativeOut: {
+            /** Person Id */
+            person_id: number;
+            /** Name */
+            name: string;
+            /** Cover Face Id */
+            cover_face_id: number | null;
+            /** Relation */
+            relation: string;
+            /** Relationship Id */
+            relationship_id: number | null;
+            /** Via Name */
+            via_name: string | null;
+            /** Confirm */
+            confirm: string[];
         };
         /** ReviewGroup */
         ReviewGroup: {
@@ -1512,6 +1735,26 @@ export interface components {
             max: number | null;
             /** Months */
             months: number[] | null;
+        };
+        /**
+         * TwinPairOut
+         * @description Twins as one entry, "Ana or Ben": the photos where it isn't known which of the two it is.
+         */
+        TwinPairOut: {
+            /** Person Id */
+            person_id: number;
+            /** Alt Person Id */
+            alt_person_id: number;
+            /** Name */
+            name: string;
+            /** Photo Count */
+            photo_count: number;
+            /** Cover Face Id */
+            cover_face_id: number | null;
+            /** First Year */
+            first_year: number | null;
+            /** Last Year */
+            last_year: number | null;
         };
         /** UndoRequest */
         UndoRequest: {
@@ -1610,11 +1853,15 @@ export interface operations {
                 /** @description comma-separated person ids */
                 people?: string | null;
                 people_mode?: "all" | "any";
+                /** @description two person ids, "A,B": photos with an "A or B" face (twins) */
+                pair?: string | null;
                 /** @description comma-separated event instance ids; any of them */
                 events?: string | null;
                 order?: "album" | "chrono" | "confidence";
                 offset?: number;
                 limit?: number;
+                /** @description the page (of `limit`) that holds this photo, instead of `offset` */
+                around?: number | null;
             };
             header?: never;
             path?: never;
@@ -1764,6 +2011,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["YearCount"][];
+                };
+            };
+        };
+    };
+    recent_years_api_recent_years_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": number[];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -2179,7 +2457,104 @@ export interface operations {
             };
         };
     };
-    places_api_places_get: {
+    place_names_api_place_names_get: {
+        parameters: {
+            query?: {
+                kind?: ("location" | "country" | "state" | "city") | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlaceNameOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_place_name_api_place_names__name_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rename_place_name_api_place_names__name_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlaceNameIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlaceNameResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_places_api_places_get: {
         parameters: {
             query?: never;
             header?: never;
@@ -2456,6 +2831,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Stats"];
+                };
+            };
+        };
+    };
+    twin_pairs_api_twin_pairs_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TwinPairOut"][];
                 };
             };
         };
@@ -3039,6 +3434,103 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+        };
+    };
+    person_family_api_people__person_id__family_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                person_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FamilyOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    add_relative_api_people__person_id__family_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                person_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FamilyIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FamilyOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_relationship_api_relationships__relationship_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                relationship_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BatchOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

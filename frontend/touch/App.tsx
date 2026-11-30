@@ -2,13 +2,13 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../src/api";
 import { useJobStates, useJobWatcher, useStats } from "../src/hooks";
-import { usePeople } from "../src/peopleData";
+import { usePeople, useTwinPairs } from "../src/peopleData";
 import { closePhoto, go, LAST_PHOTO_EVENT, useTouchRoute, viewerList, type Screen } from "./route";
 import { Photos } from "./screens/Photos";
 import { Viewer } from "./screens/Viewer";
 import { DateQueue } from "./screens/DateQueue";
 import { PeopleScreen } from "./screens/People";
-import { PersonScreen } from "./screens/Person";
+import { PersonScreen, TwinsScreen } from "./screens/Person";
 import { CheckScreen } from "./screens/Check";
 import { CantReach, Menu, UndoToast, Welcome } from "./ui";
 import { flushWaiting, PENDING_CHANGED, waitingCount, WRITE_FAILED } from "./pending";
@@ -22,7 +22,7 @@ const TABS = [
 ] as const satisfies readonly { view: string; href: string; label: string; icon: string; line: IconName }[];
 
 /** Which tab a screen belongs to (a person's page is under People). */
-const tabOf = (s: Screen) => (s.view === "person" ? "people" : s.view);
+const tabOf = (s: Screen) => (s.view === "person" || s.view === "twins" ? "people" : s.view);
 
 // Scroll position per screen, so coming back (Back, a tab) lands where you were.
 const scrollMemory = new Map<string, number>();
@@ -73,6 +73,7 @@ export function App() {
   };
   const faceStats = useQuery({ queryKey: ["faceStats"], queryFn: api.faceStats });
   const people = usePeople();
+  const twinPairs = useTwinPairs();
   const [menu, setMenu] = useState(false);
   useEffect(() => setMenu(false), [base]);
   const main = useRef<HTMLElement>(null);
@@ -94,13 +95,15 @@ export function App() {
     check: faceStats.data?.to_review,
   };
   const personName = screen.view === "person" ? people.data?.find((p) => p.id === screen.id)?.name : undefined;
+  const pairName = screen.view === "twins" ? twinPairs.data?.find((t) => t.person_id === screen.a && t.alt_person_id === screen.b)?.name : undefined;
   const backLabel =
     screen.view === "person" ? (personName ?? "Back")
+    : screen.view === "twins" ? (pairName ?? "Back")
     : screen.view === "people" ? (screen.tab === "everyone" ? "People" : "To name")
     : screen.view === "check" ? "Check"
     : screen.view === "date" ? "Date"
     : "Photos";
-  const title = screen.view === "person" ? null : TABS.find((t) => t.view === screen.view)?.label;
+  const title = screen.view === "person" || screen.view === "twins" ? null : TABS.find((t) => t.view === screen.view)?.label;
 
   return (
     <div className={`t-app ${overlay ? "is-viewer" : ""}`}>
@@ -115,8 +118,9 @@ export function App() {
           </header>
         )}
         <main className="t-main" ref={main} onScroll={(e) => scrollMemory.set(base, e.currentTarget.scrollTop)}>
-          {screen.view === "photos" && <Photos list={screen.list} />}
+          {screen.view === "photos" && <Photos list={screen.list} page={screen.page} />}
           {screen.view === "person" && <PersonScreen id={screen.id} />}
+          {screen.view === "twins" && <TwinsScreen a={screen.a} b={screen.b} />}
           {screen.view === "date" && <DateQueue q={screen.q} />}
           {screen.view === "people" && <PeopleScreen tab={screen.tab} />}
           {screen.view === "check" && <CheckScreen />}
@@ -125,8 +129,10 @@ export function App() {
           {TABS.map((t) => (
             <a
               key={t.view}
-              // The tab you're on starts it over (all photos, the To name list); another brings back where you were.
-              href={tabOf(screen) === t.view ? t.href : (tabMemory.get(t.view) ?? t.href)}
+              // The tab you're on starts it over (all photos, the To name list), except that from a person's
+              // page People goes back to Everyone (the list it came from); another tab brings back where you were.
+              href={tabOf(screen) !== t.view ? (tabMemory.get(t.view) ?? t.href)
+                : screen.view === "person" || screen.view === "twins" ? "#/people?tab=everyone" : t.href}
               className={`t-tab ${tabOf(screen) === t.view ? "is-on" : ""}`}
             >
               <span className="t-tab__icon" aria-hidden>

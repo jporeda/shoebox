@@ -43,7 +43,7 @@ def test_event_creates_instance_and_dates_photo(album_tree):
         xmas = s.exec(select(EventKind).where(EventKind.name == "Christmas")).one()
         services.bulk_update(s, [pid], date="1985", event_kind_id=xmas.id)
         p = s.get(Photo, pid)
-        inst = s.get(EventInstance, p.event_instance_id)
+        inst = s.get(EventInstance, p.event_ids[0])
         assert inst.label == "Christmas 1985" and (inst.month, inst.day) == (12, 25)
         # A second photo tagged with that instance and no date of its own inherits it.
         other = ids(s)[1]
@@ -78,7 +78,7 @@ def test_year_plus_fixed_holiday_becomes_that_day_and_undoes_cleanly(album_tree)
         assert (p.t_year, p.t_month, p.t_day, p.t_precision, p.t_source) == (1985, 12, 25, "day", "manual")
         result = editlog.undo(s)
         assert not result["conflicts"]
-        assert s.get(Photo, pid).t_year is None and s.get(Photo, pid).event_instance_id is None
+        assert s.get(Photo, pid).t_year is None and s.get(Photo, pid).event_ids == []
 
 
 def test_rotation_still_undoes_after_the_faces_job_ran(album_tree):

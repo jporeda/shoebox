@@ -15,7 +15,7 @@ from typing import Any, Iterable
 from sqlalchemy import DateTime, or_, true
 from sqlmodel import Session, SQLModel, select
 
-from .models import EditBatch, Edit, EventInstance, Face, LooseBack, Person, Photo, utcnow
+from .models import EditBatch, Edit, EventInstance, Face, LooseBack, Person, Photo, PlaceName, Relationship, utcnow
 
 ENTITIES: dict[str, type[SQLModel]] = {
     "photo": Photo,
@@ -23,6 +23,8 @@ ENTITIES: dict[str, type[SQLModel]] = {
     "person": Person,
     "eventinstance": EventInstance,
     "looseback": LooseBack,
+    "placename": PlaceName,
+    "relationship": Relationship,
 }
 
 
@@ -100,6 +102,8 @@ def _remove_created(session: Session, obj: SQLModel) -> bool:
     if isinstance(obj, Person):
         if session.exec(select(Face.id).where((Face.person_id == obj.id) | (Face.alt_person_id == obj.id))).first() is not None:
             return False  # named on later faces too
+        if session.exec(select(Relationship.id).where((Relationship.a_id == obj.id) | (Relationship.b_id == obj.id))).first() is not None:
+            return False  # in someone's family since
         for f in session.exec(select(Face).where(Face.suggested_person_id == obj.id)).all():
             f.suggested_person_id = None  # a guess, recomputed by the next naming run
             f.suggested_alt_person_id = None

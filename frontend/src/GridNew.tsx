@@ -121,11 +121,11 @@ export function Icon({ name, size = 14, stroke = 2.2 }: { name: IconName; size?:
   );
 }
 
-type Section = { key: string; group: string; title: string; items: PhotoSummary[] };
+type Section = { key: string; group: string; title: string; items: PhotoSummary[]; total?: number };
 
 /** Consecutive photos grouped the way the list is ordered: by album, by year, or (least sure
  *  first) not at all. */
-function useSections(items: PhotoSummary[], list: ListParams): Section[] {
+function useSections(items: PhotoSummary[], list: ListParams, counts?: Record<string, number>): Section[] {
   const albums = useAlbums();
   const names = new Map((albums.data ?? []).map((a) => [a.id, albumLabel(a)]));
   const keyOf = (p: PhotoSummary): [string, string] =>
@@ -141,11 +141,16 @@ function useSections(items: PhotoSummary[], list: ListParams): Section[] {
     if (last && last.group === group) last.items.push(p);
     else out.push({ key: `${group}:${out.length}`, group, title, items: [p] });
   }
+  // A page of a longer list: each heading counts the whole group (the server's count), not just
+  // this page's part.
+  if (counts) for (const sec of out) sec.total = counts[sec.group];
   return out;
 }
 
-export function NewGrid({ items, list, row, selected, selecting, onClick, onOpen, onTap, onLongPress, touchApp }: {
+export function NewGrid({ items, counts, list, row, selected, selecting, onClick, onOpen, onTap, onLongPress, touchApp }: {
   items: PhotoSummary[];
+  /** When `items` is one page of a list: each group's count in the whole list, for the headings. */
+  counts?: Record<string, number>;
   list: ListParams;
   row: number;
   selected: Set<number>;
@@ -155,11 +160,11 @@ export function NewGrid({ items, list, row, selected, selecting, onClick, onOpen
   onOpen: (p: PhotoSummary) => void;
   onTap: (p: PhotoSummary) => void;
   onLongPress: (p: PhotoSummary) => void;
-  /** The touch app: a click or tap always taps, a press with any pointer selects, and tiles carry the
-   *  "tile" class the pinch looks for. */
+  /** The touch app: a click or tap always taps, nothing is selected (no check circles), and tiles
+   *  carry the "tile" class the pinch looks for. */
   touchApp?: boolean;
 }) {
-  const sections = useSections(items, list);
+  const sections = useSections(items, list, counts);
   const size = row < 70 ? "is-tiny is-small" : row < 170 ? "is-small" : "";
   return (
     <div className={`jgrid ${size} ${selecting || selected.size ? "has-selection" : ""}`} style={{ "--row": `${row}px` } as React.CSSProperties}>
@@ -167,7 +172,7 @@ export function NewGrid({ items, list, row, selected, selecting, onClick, onOpen
         <section key={s.key} className="jsec">
           {s.title && (
             <h3 className="jsec__head">
-              {s.title} <span className="jsec__count">{s.items.length}</span>
+              {s.title} <span className="jsec__count">{s.total ?? s.items.length}</span>
             </h3>
           )}
           <div className="jrow">
@@ -210,13 +215,16 @@ function NewTile({ p, big, selected, touchApp, onClick, onOpen, onTap, onLongPre
       }}
       onDoubleClick={touchApp ? undefined : onOpen}
       data-id={p.id}
-      aria-pressed={selected}
+      aria-pressed={touchApp ? undefined : selected}
       aria-label={`${p.rel_path.split("/").pop()}, ${p.status === "inferred" ? `estimated ${label}${conf}` : label}`}
     >
       <img src={imgUrl(p.sha256, big ? "preview" : "thumb", p.rotation)} loading="lazy" alt="" draggable={false} />
-      <span className="jtile__check" aria-hidden>
-        {selected && <Icon name="check" size={13} />}
-      </span>
+      {/* The touch app doesn't select photos (a tap opens one), so no check circle there. */}
+      {!touchApp && (
+        <span className="jtile__check" aria-hidden>
+          {selected && <Icon name="check" size={13} />}
+        </span>
+      )}
       <span className="jtile__icons" aria-hidden>
         {p.back_sha256 && <span title="Has a back scan"><Icon name="back" /></span>}
         {p.dup_group_id !== null && <span title="Possible duplicate" className={p.is_dup_keeper ? "" : "is-warn"}><Icon name="copy" /></span>}

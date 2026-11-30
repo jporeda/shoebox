@@ -2,9 +2,9 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api, faceUrl, type Cluster } from "../../src/api";
 import { useLongPress, useRemembered } from "../../src/hooks";
-import { usePeople, useTwins } from "../../src/peopleData";
+import { usePeople, useTwinPairs, useTwins } from "../../src/peopleData";
 import { NameField, useFaceAction } from "../faces";
-import { openPhoto, personHref, pushScreen, replaceScreen } from "../route";
+import { openPhoto, personHref, pushScreen, replaceScreen, twinsHref } from "../route";
 import { Placeholder, plural } from "../ui";
 
 /** "To name": groups of unnamed faces (name box first, faces below). "Everyone": each person named. */
@@ -55,13 +55,19 @@ function ToName({ groups, loners, loading }: { groups: Cluster[]; loners?: Clust
 
 function Everyone() {
   const people = usePeople();
+  const pairs = useTwinPairs();
   const { twinsOf } = useTwins();
+  // Each pair of twins, "Ana or Ben", comes right after the first of the two in the list.
+  const placed = new Set<string>();
+  const pairsAfter = (id: number) =>
+    (pairs.data ?? []).filter((t) => (t.person_id === id || t.alt_person_id === id) && !placed.has(`${t.person_id}-${t.alt_person_id}`))
+      .map((t) => (placed.add(`${t.person_id}-${t.alt_person_id}`), t));
   if (people.isLoading) return <Placeholder kind="cards" />;
   return (
     <section className="t-section">
       {people.data?.length === 0 && <p className="t-muted">Nobody named yet.</p>}
       <div className="t-persons">
-        {people.data?.map((p) => (
+        {people.data?.map((p) => [
           <a key={p.id} className="t-person" href={personHref(p.id)} onClick={(e) => (e.preventDefault(), pushScreen(personHref(p.id)))}>
             {p.cover_face_id ? <img src={faceUrl(p.cover_face_id)} alt="" loading="lazy" /> : <span className="t-person__blank" />}
             <span className="t-person__name">{p.name}</span>
@@ -71,8 +77,23 @@ function Everyone() {
               {twinsOf(p.id).length > 0 && ` · twin of ${twinsOf(p.id).map((t) => t.name).join(", ")}`}
               {p.kind === "pet" && " · pet"}
             </span>
-          </a>
-        ))}
+          </a>,
+          ...pairsAfter(p.id).map((t) => {
+            const href = twinsHref(t.person_id, t.alt_person_id);
+            return (
+              <a key={`twins-${t.person_id}-${t.alt_person_id}`} className="t-person t-person--twins" href={href}
+                onClick={(e) => (e.preventDefault(), pushScreen(href))}>
+                {t.cover_face_id ? <img src={faceUrl(t.cover_face_id)} alt="" loading="lazy" /> : <span className="t-person__blank" />}
+                <span className="t-person__name">{t.name}</span>
+                <span className="t-muted t-small">
+                  {plural(t.photo_count, "photo")}
+                  {t.first_year ? ` · ${t.first_year}${t.last_year !== t.first_year ? `–${t.last_year}` : ""}` : ""}
+                  {" · not sure which twin"}
+                </span>
+              </a>
+            );
+          }),
+        ])}
       </div>
     </section>
   );

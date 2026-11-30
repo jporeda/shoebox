@@ -53,10 +53,11 @@ def test_a_face_can_be_one_of_two_people_and_shows_under_both(faces):
         assert [x["id"] for x in c.get(f"/api/people/{ben['id']}/faces").json()] == [faces[0]]
         people_by_name = {p["name"]: p for p in c.get("/api/people").json()}
         assert people_by_name["Ben"]["face_count"] == 1 == people_by_name["Ana"]["face_count"]
-        # The grid's people filter finds the photo under either name.
+        # Twins' own photos are the ones confirmed as them: the "Ana or Ben" photo is the pair's.
         for pid in (ana["id"], ben["id"]):
-            assert c.get("/api/photos", params={"people": str(pid)}).json()["total"] == 1
-            assert c.get("/api/photos", params={"person_id": pid}).json()["total"] == 1
+            assert c.get("/api/photos", params={"people": str(pid)}).json()["total"] == 0
+            assert c.get("/api/photos", params={"person_id": pid}).json()["total"] == 0
+        assert c.get("/api/photos", params={"pair": f"{ben['id']},{ana['id']}"}).json()["total"] == 1
         # The same person twice, or a second person without a first, is refused.
         assert c.post("/api/faces/assign", json={"face_ids": [faces[1]], "person_id": ana["id"], "alt_person_id": ana["id"]}).status_code == 422
         assert c.post("/api/faces/assign", json={"face_ids": [faces[1]], "alt_person_id": ben["id"]}).status_code == 422
@@ -130,6 +131,37 @@ def test_export_names_the_pair_together_and_truth_round_trips(faces, env, tmp_pa
         names = {p.id: p.name for p in s.exec(select(Person)).all()}
         f = s.exec(select(Face)).one()
         assert (names[f.person_id], names[f.alt_person_id]) == ("Ana", "Ben")
+
+
+def test_twins_pages_hold_confirmed_faces_and_the_pair_has_its_own(faces):
+    with api_client() as c:
+        ana, ben = name_pair(c, [faces[0]])
+        c.post("/api/faces/assign", json={"face_ids": [faces[1]], "person_id": ana["id"]})  # confirmed Ana
+    with session_scope() as s:  # the app's own naming of Ben: not confirmed, so not on his page
+        f = s.get(Face, faces[2])
+        f.person_id, f.source = ben["id"], "auto"
+        s.add(f)
+        photo = {i: s.get(Face, i).photo_id for i in faces}
+    with api_client() as c:
+        ids = lambda **p: [x["id"] for x in c.get("/api/photos", params=p).json()["items"]]  # noqa: E731
+        assert ids(person_id=ana["id"]) == [photo[faces[1]]]
+        assert ids(person_id=ben["id"]) == []
+        assert ids(people=f"{ana['id']},{ben['id']}", people_mode="any") == [photo[faces[1]]]
+        assert ids(pair=f"{ana['id']},{ben['id']}") == [photo[faces[0]]]
+        assert c.get("/api/photos", params={"pair": str(ana["id"])}).status_code == 422
+        counts = {p["name"]: p["photo_count"] for p in c.get("/api/people").json()}
+        assert (counts["Ana"], counts["Ben"]) == (1, 0)
+        pairs = c.get("/api/twin-pairs").json()
+        assert [(p["name"], p["person_id"], p["alt_person_id"], p["photo_count"]) for p in pairs] == [
+            ("Ana or Ben", ana["id"], ben["id"], 1)]
+        # Someone without a twin keeps every face named them, the app's own included.
+        cy = c.post("/api/faces/assign", json={"face_ids": [faces[1]], "name": "Cy"}).json()["person"]
+    with session_scope() as s:
+        f = s.get(Face, faces[1])
+        f.source = "auto"
+        s.add(f)
+    with api_client() as c:
+        assert ids(person_id=cy["id"]) == [photo[faces[1]]]
 
 
 def test_people_list_their_known_twins(faces):
@@ -283,18 +315,54 @@ def test_confirming_one_twin_in_a_photo_makes_the_other_face_the_other_twin(env)
         g = s.get(Face, guess_id)
         assert (g.suggested_person_id, g.suggested_alt_person_id) == (ben_id, None)  # Ana's here: "Ben?"
     with api_client() as c:
-        # Marking a face "Ana or Ben" where Ana is already confirmed makes it Ben straight away.
+        # Marking a face "Ana or Ben" where Ana is confirmed on the other face: nobody is sure
+        # which twin is which any more, so both faces are "Ana or Ben" (one Undo for both).
         c.post("/api/faces/assign", json={"face_ids": [guess_id], "person_id": ana_id, "alt_person_id": ben_id})
     with session_scope() as s:
-        g = s.get(Face, guess_id)
-        assert (g.person_id, g.alt_person_id) == (ben_id, None)
-        g.person_id, g.source, g.suggested_person_id, g.suggested_alt_person_id = None, "auto", ana_id, ben_id
+        g, o = s.get(Face, guess_id), s.get(Face, other_id)
+        assert (g.person_id, g.alt_person_id) == (ana_id, ben_id)
+        assert (o.person_id, o.alt_person_id) == (ana_id, ben_id)
+    with api_client() as c:
+        c.post("/api/undo", json={})
+    with session_scope() as s:
+        g, o = s.get(Face, guess_id), s.get(Face, other_id)
+        assert (o.person_id, o.alt_person_id) == (ana_id, None)
+        g.person_id, g.alt_person_id, g.source, g.suggested_person_id, g.suggested_alt_person_id = None, None, "auto", ana_id, ben_id
         s.add(g)
     with api_client() as c:
         c.post("/api/faces/reject", json={"face_ids": [guess_id]})  # "Ana or Ben?" -> no: neither
     with session_scope() as s:
         g = s.get(Face, guess_id)
         assert (g.person_id, g.suggested_person_id, sorted(g.rejected_person_ids)) == (None, None, sorted([ana_id, ben_id]))
+
+
+def test_unsure_again_when_both_twins_were_named_in_a_photo(env):
+    """Ana named on one face and Ben on the other; "Ana or Ben" on either puts both back to the pair."""
+    make_image(env.photos_root / "A1" / "p0.jpg", 0)
+    run_ingest()
+    with session_scope() as s:
+        p = s.exec(select(Photo)).one()
+        ana, ben = Person(name="Ana"), Person(name="Ben")
+        s.add_all([ana, ben])
+        s.flush()
+        a = Face(photo_id=p.id, x=0.1, y=0.1, w=0.2, h=0.2, person_id=ana.id, source="manual")
+        b = Face(photo_id=p.id, x=0.6, y=0.1, w=0.2, h=0.2, person_id=ben.id, source="manual")
+        s.add_all([a, b])
+        s.flush()
+        a_id, b_id, ana_id, ben_id = a.id, b.id, ana.id, ben.id
+    with api_client() as c:
+        # From Ben's face, named the other way round: still stored "Ana or Ben".
+        r = c.post("/api/faces/assign", json={"face_ids": [b_id], "person_id": ben_id, "alt_person_id": ana_id})
+        assert r.status_code == 200, r.text
+    with session_scope() as s:
+        for fid in (a_id, b_id):
+            f = s.get(Face, fid)
+            assert (f.person_id, f.alt_person_id) == (ana_id, ben_id)
+    with api_client() as c:
+        c.post("/api/undo", json={})
+    with session_scope() as s:
+        assert (s.get(Face, a_id).person_id, s.get(Face, a_id).alt_person_id) == (ana_id, None)
+        assert (s.get(Face, b_id).person_id, s.get(Face, b_id).alt_person_id) == (ben_id, None)
 
 
 def test_setting_one_of_two_detected_twins_to_the_pair_sets_the_other_too(env):

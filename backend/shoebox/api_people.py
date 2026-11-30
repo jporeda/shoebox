@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import calendar
 from collections import Counter
 from typing import Literal, Optional
 
@@ -11,11 +12,11 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func
 from sqlmodel import Session, col, select
 
-from . import editlog, jobs, people
+from . import editlog, family, jobs, people
 from .dates import format_partial
 from .db import get_session
 from .faces import from_blob, rotate_box
-from .models import Album, Face, Person, Photo
+from .models import Album, Face, Person, Photo, Relationship
 
 router = APIRouter(prefix="/api")
 
@@ -66,6 +67,10 @@ class ClusterOut(BaseModel):
 class PersonIn(BaseModel):
     name: Optional[str] = None
     birth_year: Optional[int] = None
+    # Send a field (even as null) to change it; leave it out to keep it.
+    birth_month: Optional[int] = None
+    birth_day: Optional[int] = None
+    maiden_name: Optional[str] = None
     notes: Optional[str] = None
     kind: Optional[Literal["person", "pet"]] = None
 
@@ -74,6 +79,9 @@ class PersonOut(BaseModel):
     id: int
     name: str
     birth_year: Optional[int]
+    birth_month: Optional[int]
+    birth_day: Optional[int]
+    maiden_name: Optional[str]
     notes: Optional[str]
     kind: Literal["person", "pet"]
     face_count: int
@@ -172,6 +180,8 @@ def _faces_out(s: Session, faces: list[Face]) -> list[FaceOut]:
 
 def _person_out(s: Session, person: Person) -> PersonOut:
     faces = s.exec(select(Face).where((Face.person_id == person.id) | (Face.alt_person_id == person.id))).all()
+    # Their photos, as their page lists them (a twin's: only faces confirmed as them).
+    own = set(s.exec(select(Face.photo_id).where(people.faces_of(s, person.id))).all())
     # Only photos still in the folder, as in the grid.
     photos = s.exec(select(Photo).where(col(Photo.id).in_({f.photo_id for f in faces}), Photo.missing == False)).all()  # noqa: E712
     live = {p.id for p in photos}
@@ -181,10 +191,11 @@ def _person_out(s: Session, person: Person) -> PersonOut:
     # The cover is a face known to be them, not a "one of two" (it may be their twin).
     cover = max(faces, key=lambda f: (f.alt_person_id is None, f.source != "auto", f.w * f.h), default=None)
     return PersonOut(
-        id=person.id, name=person.name, birth_year=person.birth_year, notes=person.notes, kind=person.kind or "person",
+        id=person.id, name=person.name, birth_year=person.birth_year,
+        birth_month=person.birth_month, birth_day=person.birth_day, maiden_name=person.maiden_name, notes=person.notes, kind=person.kind or "person",
         face_count=len(faces),
         auto_count=sum(f.source == "auto" for f in faces),
-        photo_count=len(per_photo),
+        photo_count=len(own & live),
         double_photo_ids=sorted(pid for pid, n in per_photo.items() if n > 1),
         twin_ids=sorted({f.alt_person_id if f.person_id == person.id else f.person_id
                          for f in faces if f.alt_person_id and not f.ignored}),
@@ -194,6 +205,41 @@ def _person_out(s: Session, person: Person) -> PersonOut:
 
 
 # --- people ------------------------------------------------------------------------
+
+
+class TwinPairOut(BaseModel):
+    """Twins as one entry, "Ana or Ben": the photos where it isn't known which of the two it is."""
+    person_id: int
+    alt_person_id: int
+    name: str
+    photo_count: int
+    cover_face_id: Optional[int]
+    first_year: Optional[int]
+    last_year: Optional[int]
+
+
+@router.get("/twin-pairs", response_model=list[TwinPairOut])
+def twin_pairs(s: Session = Depends(get_session)):
+    """Each pair of twins with "one of two" faces, named in one order ("Ana or Ben")."""
+    out = []
+    for a, b in people.twin_pairs(s):
+        pa, pb = s.get(Person, a), s.get(Person, b)
+        if pa is None or pb is None:
+            continue
+        first, second = sorted((pa, pb), key=lambda p: people.name_order(p.name))
+        faces = s.exec(select(Face).where(people.pair_faces(a, b))).all()
+        photos = s.exec(select(Photo).where(col(Photo.id).in_({f.photo_id for f in faces}), Photo.missing == False)).all()  # noqa: E712
+        live = {p.id for p in photos}
+        years = sorted(y for p in photos if (y := p.t_year if p.t_year is not None else p.i_year) is not None)
+        cover = max((f for f in faces if f.photo_id in live), key=lambda f: f.w * f.h, default=None)
+        if not live:
+            continue
+        out.append(TwinPairOut(
+            person_id=first.id, alt_person_id=second.id, name=f"{first.name} or {second.name}", photo_count=len(live),
+            cover_face_id=cover.id if cover else None, first_year=years[0] if years else None,
+            last_year=years[-1] if years else None,
+        ))
+    return out
 
 
 @router.get("/people", response_model=list[PersonOut])
@@ -213,6 +259,19 @@ def create_person(body: PersonIn, s: Session = Depends(get_session)):
     return _person_out(s, person)
 
 
+def _check_birthday(year: Optional[int], month: Optional[int], day: Optional[int]) -> None:
+    """A birthday can be any of year, month + day, or all three; the day has to be in the month."""
+    if month is not None and not 1 <= month <= 12:
+        raise HTTPException(422, "birth month out of range")
+    if day is not None:
+        if month is None:
+            raise HTTPException(422, "a birth day needs a month")
+        # Feb 29 is fine when the year isn't known (2000 was a leap year).
+        last = calendar.monthrange(year if year is not None else 2000, month)[1]
+        if not 1 <= day <= last:
+            raise HTTPException(422, f"{calendar.month_name[month]} has {last} days")
+
+
 @router.patch("/people/{person_id}", response_model=PersonOut)
 def update_person(person_id: int, body: PersonIn, s: Session = Depends(get_session)):
     person = s.get(Person, person_id)
@@ -228,6 +287,14 @@ def update_person(person_id: int, body: PersonIn, s: Session = Depends(get_sessi
         if body.birth_year is not None and not 1850 <= body.birth_year <= 2100:
             raise HTTPException(422, "birth year out of range")
         changes.append((person, "birth_year", body.birth_year))
+    birthday = {f: getattr(body, f) if f in body.model_fields_set else getattr(person, f)
+                for f in ("birth_year", "birth_month", "birth_day")}
+    _check_birthday(birthday["birth_year"], birthday["birth_month"], birthday["birth_day"])
+    for f in ("birth_month", "birth_day"):
+        if f in body.model_fields_set:
+            changes.append((person, f, getattr(body, f)))
+    if "maiden_name" in body.model_fields_set:
+        changes.append((person, "maiden_name", " ".join((body.maiden_name or "").split()) or None))
     if "notes" in body.model_fields_set:
         changes.append((person, "notes", body.notes))
     if body.kind is not None:
@@ -492,3 +559,96 @@ def face_stats(s: Session = Depends(get_session)):
         "to_review": n(live.where(Face.ignored == False, ((Face.source == "auto") & (Face.person_id != None)) | (Face.suggested_person_id != None))),  # noqa: E711,E712
         "people": n(select(Person)),
     }
+
+
+# --- family ---------------------------------------------------------------------
+
+
+class RelativeOut(BaseModel):
+    person_id: int
+    name: str
+    cover_face_id: Optional[int]
+    relation: str  # "Parent", "Sibling (half or full)", "Great-grandparent", "Aunt or uncle", …
+    # Set when someone stated it (remove it with DELETE /relationships/{id}); None when worked out.
+    relationship_id: Optional[int]
+    via_name: Optional[str]  # who a worked-out relation comes through: "via Owen"
+    # A worked-out relation can be confirmed (stated) as one of these: POST it as `relation`.
+    # Two for "Sibling (half or full)"; none for one already stated or too many generations back.
+    confirm: list[str]
+
+
+class FamilyIn(BaseModel):
+    relation: family.Relation  # what the other person is to this one
+    other_id: Optional[int] = None
+    name: Optional[str] = None  # someone not in Shoebox yet: added
+
+
+class FamilyOut(BaseModel):
+    batch_id: Optional[str] = None
+    relatives: list[RelativeOut]
+
+
+def _family_out(s: Session, person_id: int, batch_id: Optional[str] = None) -> FamilyOut:
+    people_by_id = {p.id: p for p in s.exec(select(Person)).all()}
+    covers = {}
+    for f in s.exec(select(Face).where(Face.person_id != None, Face.alt_person_id == None, Face.ignored == False)).all():  # noqa: E711,E712
+        best = covers.get(f.person_id)
+        if best is None or (f.source != "auto", f.w * f.h) > (best.source != "auto", best.w * best.h):
+            covers[f.person_id] = f
+    rels = family.relatives(family.load(s), person_id)
+    return FamilyOut(batch_id=batch_id, relatives=[
+        RelativeOut(
+            person_id=r.person_id, name=people_by_id[r.person_id].name,
+            cover_face_id=covers[r.person_id].id if r.person_id in covers else None,
+            relation=r.relation, relationship_id=r.relationship_id,
+            via_name=people_by_id[r.via].name if r.via in people_by_id else None,
+            confirm=r.confirm,
+        )
+        for r in rels if r.person_id in people_by_id
+    ])
+
+
+@router.get("/people/{person_id}/family", response_model=FamilyOut)
+def person_family(person_id: int, s: Session = Depends(get_session)):
+    """Everyone related to this person, closest first: what people stated (either way round) and
+    what follows for certain from it (family.py)."""
+    if s.get(Person, person_id) is None:
+        raise HTTPException(404, "person not found")
+    return _family_out(s, person_id)
+
+
+@router.post("/people/{person_id}/family", response_model=FamilyOut)
+def add_relative(person_id: int, body: FamilyIn, s: Session = Depends(get_session)):
+    """State that someone (an existing person, or a new name) is this person's parent, child,
+    spouse, sibling or half-sibling. 409 if the family can't be like that, saying why."""
+    if s.get(Person, person_id) is None:
+        raise HTTPException(404, "person not found")
+    changes = []
+    if body.other_id is not None:
+        other = s.get(Person, body.other_id)
+        if other is None:
+            raise HTTPException(404, "person not found")
+    elif body.name and body.name.strip():
+        other, changes = people.person_for_name(s, body.name)
+    else:
+        raise HTTPException(422, "pick someone")
+    try:
+        batch = family.add(s, person_id, other.id, body.relation, also=changes)
+    except family.FamilyConflict as exc:
+        s.rollback()
+        raise HTTPException(409, family.conflict_text(s, exc))
+    except ValueError as exc:
+        s.rollback()
+        raise HTTPException(409, str(exc))
+    s.commit()
+    return _family_out(s, person_id, batch)
+
+
+@router.delete("/relationships/{relationship_id}", response_model=BatchOut)
+def remove_relationship(relationship_id: int, s: Session = Depends(get_session)):
+    row = s.get(Relationship, relationship_id)
+    if row is None:
+        raise HTTPException(404, "relationship not found")
+    batch = family.remove(s, row)
+    s.commit()
+    return BatchOut(batch_id=batch)

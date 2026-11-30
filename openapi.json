@@ -198,6 +198,24 @@
       }
      },
      {
+      "name": "pair",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "description": "two person ids, \"A,B\": photos with an \"A or B\" face (twins)",
+       "title": "Pair"
+      },
+      "description": "two person ids, \"A,B\": photos with an \"A or B\" face (twins)"
+     },
+     {
       "name": "events",
       "in": "query",
       "required": false,
@@ -247,9 +265,28 @@
       "schema": {
        "type": "integer",
        "maximum": 50000,
+       "minimum": 1,
        "default": 20000,
        "title": "Limit"
       }
+     },
+     {
+      "name": "around",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "description": "the page (of `limit`) that holds this photo, instead of `offset`",
+       "title": "Around"
+      },
+      "description": "the page (of `limit`) that holds this photo, instead of `offset`"
      }
     ],
     "responses": {
@@ -405,6 +442,52 @@
          },
          "type": "array",
          "title": "Response Photo Years Api Years Get"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/recent-years": {
+   "get": {
+    "summary": "Recent Years",
+    "description": "Years set as an exact date (a year, a month of it, or a day), the most recently set first, from\nthe edit log (undone edits don't count): the Exact box's recent years and year list. Ranges,\ndecades and sets of months aren't exact, so they're left out.",
+    "operationId": "recent_years_api_recent_years_get",
+    "parameters": [
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "maximum": 200,
+       "default": 20,
+       "title": "Limit"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "array",
+         "items": {
+          "type": "integer"
+         },
+         "title": "Response Recent Years Api Recent Years Get"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
         }
        }
       }
@@ -992,7 +1075,7 @@
   "/api/locations": {
    "get": {
     "summary": "Locations",
-    "description": "Every location (general area) already used, most used first: suggestions for typing, so the\nsame area is always the same keyword.",
+    "description": "Every location (general area) on a photo now, the most recently set first (by anyone, from\nthe edit log; undone edits don't count), then the most used: the Location dropdown's order,\nso the same area is always the same keyword.",
     "operationId": "locations_api_locations_get",
     "responses": {
      "200": {
@@ -1012,11 +1095,154 @@
     }
    }
   },
+  "/api/place-names": {
+   "get": {
+    "summary": "Place Names",
+    "description": "Every location, country, state and city name, A\u2013Z, with how many photos have it: the\ndesktop's Places page, for fixing typos and capitals once for every photo.",
+    "operationId": "place_names_api_place_names_get",
+    "parameters": [
+     {
+      "name": "kind",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "enum": [
+          "location",
+          "country",
+          "state",
+          "city"
+         ],
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Kind"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "array",
+         "items": {
+          "$ref": "#/components/schemas/PlaceNameOut"
+         },
+         "title": "Response Place Names Api Place Names Get"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/place-names/{name_id}": {
+   "patch": {
+    "summary": "Rename Place Name",
+    "description": "Rename a name on every photo with it (one undoable edit), or merge it into another.",
+    "operationId": "rename_place_name_api_place_names__name_id__patch",
+    "parameters": [
+     {
+      "name": "name_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "Name Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/PlaceNameIn"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/PlaceNameResult"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   },
+   "delete": {
+    "summary": "Delete Place Name",
+    "description": "Remove a name no photo has any more (undoable).",
+    "operationId": "delete_place_name_api_place_names__name_id__delete",
+    "parameters": [
+     {
+      "name": "name_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "Name Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/api/places": {
    "get": {
-    "summary": "Places",
+    "summary": "List Places",
     "description": "Every place already used (country, state, city), most used first: suggestions for typing.",
-    "operationId": "places_api_places_get",
+    "operationId": "list_places_api_places_get",
     "responses": {
      "200": {
       "description": "Successful Response",
@@ -1027,7 +1253,7 @@
           "$ref": "#/components/schemas/PlaceOut"
          },
          "type": "array",
-         "title": "Response Places Api Places Get"
+         "title": "Response List Places Api Places Get"
         }
        }
       }
@@ -1360,6 +1586,29 @@
        "application/json": {
         "schema": {
          "$ref": "#/components/schemas/Stats"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/twin-pairs": {
+   "get": {
+    "summary": "Twin Pairs",
+    "description": "Each pair of twins with \"one of two\" faces, named in one order (\"Ana or Ben\").",
+    "operationId": "twin_pairs_api_twin_pairs_get",
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/TwinPairOut"
+         },
+         "type": "array",
+         "title": "Response Twin Pairs Api Twin Pairs Get"
         }
        }
       }
@@ -2107,6 +2356,133 @@
      }
     }
    }
+  },
+  "/api/people/{person_id}/family": {
+   "get": {
+    "summary": "Person Family",
+    "description": "Everyone related to this person, closest first: what people stated (either way round) and\nwhat follows for certain from it (family.py).",
+    "operationId": "person_family_api_people__person_id__family_get",
+    "parameters": [
+     {
+      "name": "person_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "Person Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/FamilyOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   },
+   "post": {
+    "summary": "Add Relative",
+    "description": "State that someone (an existing person, or a new name) is this person's parent, child,\nspouse, sibling or half-sibling. 409 if the family can't be like that, saying why.",
+    "operationId": "add_relative_api_people__person_id__family_post",
+    "parameters": [
+     {
+      "name": "person_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "Person Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/FamilyIn"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/FamilyOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/relationships/{relationship_id}": {
+   "delete": {
+    "summary": "Remove Relationship",
+    "operationId": "remove_relationship_api_relationships__relationship_id__delete",
+    "parameters": [
+     {
+      "name": "relationship_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "Relationship Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/BatchOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
   }
  },
  "components": {
@@ -2480,6 +2856,20 @@
        }
       ],
       "title": "Event Instance Id"
+     },
+     "remove_event_ids": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "integer"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Remove Event Ids"
      },
      "clear_event": {
       "type": "boolean",
@@ -3096,6 +3486,85 @@
     ],
     "title": "FaceOut"
    },
+   "FamilyIn": {
+    "properties": {
+     "relation": {
+      "type": "string",
+      "enum": [
+       "parent",
+       "child",
+       "grandparent",
+       "grandchild",
+       "great_grandparent",
+       "great_grandchild",
+       "spouse",
+       "sibling",
+       "half_sibling",
+       "aunt_uncle",
+       "niece_nephew",
+       "cousin",
+       "parent_in_law",
+       "child_in_law",
+       "sibling_in_law"
+      ],
+      "title": "Relation"
+     },
+     "other_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Other Id"
+     },
+     "name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Name"
+     }
+    },
+    "type": "object",
+    "required": [
+     "relation"
+    ],
+    "title": "FamilyIn"
+   },
+   "FamilyOut": {
+    "properties": {
+     "batch_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Batch Id"
+     },
+     "relatives": {
+      "items": {
+       "$ref": "#/components/schemas/RelativeOut"
+      },
+      "type": "array",
+      "title": "Relatives"
+     }
+    },
+    "type": "object",
+    "required": [
+     "relatives"
+    ],
+    "title": "FamilyOut"
+   },
    "HTTPValidationError": {
     "properties": {
      "detail": {
@@ -3436,6 +3905,39 @@
       ],
       "title": "Birth Year"
      },
+     "birth_month": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Birth Month"
+     },
+     "birth_day": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Birth Day"
+     },
+     "maiden_name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Maiden Name"
+     },
      "notes": {
       "anyOf": [
        {
@@ -3486,6 +3988,39 @@
        }
       ],
       "title": "Birth Year"
+     },
+     "birth_month": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Birth Month"
+     },
+     "birth_day": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Birth Day"
+     },
+     "maiden_name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Maiden Name"
      },
      "notes": {
       "anyOf": [
@@ -3574,6 +4109,9 @@
      "id",
      "name",
      "birth_year",
+     "birth_month",
+     "birth_day",
+     "maiden_name",
      "notes",
      "kind",
      "face_count",
@@ -3671,16 +4209,12 @@
       ],
       "title": "Confidence"
      },
-     "event_instance_id": {
-      "anyOf": [
-       {
-        "type": "integer"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Event Instance Id"
+     "event_ids": {
+      "items": {
+       "type": "integer"
+      },
+      "type": "array",
+      "title": "Event Ids"
      },
      "event_label": {
       "anyOf": [
@@ -3953,7 +4487,7 @@
      "status",
      "date_source",
      "confidence",
-     "event_instance_id",
+     "event_ids",
      "event_label",
      "dup_group_id",
      "is_dup_keeper",
@@ -3996,6 +4530,19 @@
       },
       "type": "array",
       "title": "Items"
+     },
+     "offset": {
+      "type": "integer",
+      "title": "Offset",
+      "default": 0
+     },
+     "groups": {
+      "additionalProperties": {
+       "type": "integer"
+      },
+      "type": "object",
+      "title": "Groups",
+      "default": {}
      }
     },
     "type": "object",
@@ -4092,16 +4639,12 @@
       ],
       "title": "Confidence"
      },
-     "event_instance_id": {
-      "anyOf": [
-       {
-        "type": "integer"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Event Instance Id"
+     "event_ids": {
+      "items": {
+       "type": "integer"
+      },
+      "type": "array",
+      "title": "Event Ids"
      },
      "event_label": {
       "anyOf": [
@@ -4167,7 +4710,7 @@
      "status",
      "date_source",
      "confidence",
-     "event_instance_id",
+     "event_ids",
      "event_label",
      "dup_group_id",
      "is_dup_keeper",
@@ -4175,6 +4718,82 @@
      "height"
     ],
     "title": "PhotoSummary"
+   },
+   "PlaceNameIn": {
+    "properties": {
+     "name": {
+      "type": "string",
+      "title": "Name"
+     },
+     "merge": {
+      "type": "boolean",
+      "title": "Merge",
+      "default": false
+     }
+    },
+    "type": "object",
+    "required": [
+     "name"
+    ],
+    "title": "PlaceNameIn"
+   },
+   "PlaceNameOut": {
+    "properties": {
+     "id": {
+      "type": "integer",
+      "title": "Id"
+     },
+     "kind": {
+      "type": "string",
+      "enum": [
+       "location",
+       "country",
+       "state",
+       "city"
+      ],
+      "title": "Kind"
+     },
+     "name": {
+      "type": "string",
+      "title": "Name"
+     },
+     "photos": {
+      "type": "integer",
+      "title": "Photos"
+     }
+    },
+    "type": "object",
+    "required": [
+     "id",
+     "kind",
+     "name",
+     "photos"
+    ],
+    "title": "PlaceNameOut"
+   },
+   "PlaceNameResult": {
+    "properties": {
+     "batch_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Batch Id"
+     },
+     "name": {
+      "$ref": "#/components/schemas/PlaceNameOut"
+     }
+    },
+    "type": "object",
+    "required": [
+     "batch_id",
+     "name"
+    ],
+    "title": "PlaceNameResult"
    },
    "PlaceOut": {
     "properties": {
@@ -4251,6 +4870,73 @@
      "face_ids"
     ],
     "title": "RejectIn"
+   },
+   "RelativeOut": {
+    "properties": {
+     "person_id": {
+      "type": "integer",
+      "title": "Person Id"
+     },
+     "name": {
+      "type": "string",
+      "title": "Name"
+     },
+     "cover_face_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Cover Face Id"
+     },
+     "relation": {
+      "type": "string",
+      "title": "Relation"
+     },
+     "relationship_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Relationship Id"
+     },
+     "via_name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Via Name"
+     },
+     "confirm": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Confirm"
+     }
+    },
+    "type": "object",
+    "required": [
+     "person_id",
+     "name",
+     "cover_face_id",
+     "relation",
+     "relationship_id",
+     "via_name",
+     "confirm"
+    ],
+    "title": "RelativeOut"
    },
    "ReviewGroup": {
     "properties": {
@@ -4552,6 +5238,71 @@
      "months"
     ],
     "title": "TrustedDate"
+   },
+   "TwinPairOut": {
+    "properties": {
+     "person_id": {
+      "type": "integer",
+      "title": "Person Id"
+     },
+     "alt_person_id": {
+      "type": "integer",
+      "title": "Alt Person Id"
+     },
+     "name": {
+      "type": "string",
+      "title": "Name"
+     },
+     "photo_count": {
+      "type": "integer",
+      "title": "Photo Count"
+     },
+     "cover_face_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Cover Face Id"
+     },
+     "first_year": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "First Year"
+     },
+     "last_year": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Last Year"
+     }
+    },
+    "type": "object",
+    "required": [
+     "person_id",
+     "alt_person_id",
+     "name",
+     "photo_count",
+     "cover_face_id",
+     "first_year",
+     "last_year"
+    ],
+    "title": "TwinPairOut",
+    "description": "Twins as one entry, \"Ana or Ben\": the photos where it isn't known which of the two it is."
    },
    "UndoRequest": {
     "properties": {

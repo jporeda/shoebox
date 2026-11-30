@@ -6,6 +6,8 @@ import { Jobs } from "./Jobs";
 import { LooseBacks } from "./LooseBacks";
 import { PeoplePage, PersonPage } from "./People";
 import { PhotoView } from "./PhotoView";
+import { otherSiteUrl } from "./otherSite";
+import { Places } from "./Places";
 import { Settings } from "./Settings";
 import { useJobWatcher, useStats, UNDO_CONFIRM_ABOVE, useUndo } from "./hooks";
 import { isTypingTarget } from "./keys";
@@ -72,6 +74,7 @@ export function App() {
   }, [toast]);
 
   const s = stats.data;
+  const mobile = otherSiteUrl("touch", route.view === "photo" ? route.id : null);
   return (
     <div className="app">
       <header className="topbar">
@@ -86,6 +89,9 @@ export function App() {
           <a className={route.view === "people" || route.view === "person" ? "is-active" : ""} href="#/people">
             People
           </a>
+          <a className={route.view === "places" ? "is-active" : ""} href="#/places">
+            Places
+          </a>
           <a className={route.view === "backs" ? "is-active" : ""} href="#/backs?undated=1">
             Backs
           </a>
@@ -95,6 +101,11 @@ export function App() {
           <a className={route.view === "settings" ? "is-active" : ""} href="#/settings">
             Settings
           </a>
+          {mobile && (
+            <a href={mobile} title="The phone and iPad app (opens the photo you're on, if any)">
+              Mobile site ↗
+            </a>
+          )}
         </nav>
         {s && (
           <span className="stats muted">
@@ -118,6 +129,7 @@ export function App() {
       {route.view === "photo" && <PhotoView id={route.id} list={route.list} />}
       {route.view === "jobs" && <Jobs />}
       {route.view === "settings" && <Settings />}
+      {route.view === "places" && <Places />}
       {route.view === "people" && <PeoplePage tab={route.tab} />}
       {route.view === "person" && <PersonPage id={route.id} />}
       {route.view === "backs" && <LooseBacks kind={route.kind} albumId={route.album_id} undated={route.undated} />}

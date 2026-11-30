@@ -5,8 +5,11 @@ import { listQuery, parseHash } from "../src/route";
 /** The screen underneath. The photo list (filters, order) uses the desktop's address format, so the
  *  same filters read the same in both apps. */
 export type Screen =
-  | { view: "photos"; list: ListParams }
+  /** `page`: which 20 photos of the list the Photos tab shows (1 = the first). */
+  | { view: "photos"; list: ListParams; page: number }
   | { view: "person"; id: number }
+  /** Twins as one: the photos with an "Ana or Ben" face. */
+  | { view: "twins"; a: number; b: number }
   | { view: "date"; q?: "untagged" | "inferred" }
   | { view: "people"; tab: "name" | "everyone" }
   | { view: "check" };
@@ -44,11 +47,15 @@ export function parseTouch(hash: string): TouchRoute {
 function screenOf(path: string, q: URLSearchParams): Screen {
   const person = path.match(/^\/person\/(\d+)/);
   if (person) return { view: "person", id: Number(person[1]) };
+  const twins = path.match(/^\/twins\/(\d+)-(\d+)/);
+  if (twins) return { view: "twins", a: Number(twins[1]), b: Number(twins[2]) };
   if (path.startsWith("/date")) return { view: "date", q: q.get("q") === "inferred" ? "inferred" : q.get("q") === "untagged" ? "untagged" : undefined };
   if (path.startsWith("/people")) return { view: "people", tab: q.get("tab") === "everyone" ? "everyone" : "name" };
   if (path.startsWith("/check")) return { view: "check" };
+  const page = Math.max(1, Math.floor(Number(q.get("page")) || 1));
+  q.delete("page");
   const r = parseHash(`#/${q.toString() ? `?${q}` : ""}`);
-  return { view: "photos", list: r.view === "grid" ? r.list : {} };
+  return { view: "photos", list: r.view === "grid" ? r.list : {}, page };
 }
 
 /** The photos the viewer swipes through, for this screen (unless the overlay names its own). */
@@ -56,12 +63,19 @@ export function viewerList(screen: Screen, overlay: Overlay): ListParams {
   if (overlay.ids?.length) return { ids: overlay.ids.join(",") };
   if (screen.view === "photos") return screen.list;
   if (screen.view === "person") return { person_id: screen.id, order: "chrono" };
+  if (screen.view === "twins") return { pair: `${screen.a},${screen.b}`, order: "chrono" };
   if (screen.view === "date") return screen.q === "inferred" ? { status: "inferred", order: "confidence" } : { status: "untagged" };
   return { ids: String(overlay.id) };
 }
 
 export const photosHref = (list: ListParams) => `#/${listQuery(list)}`;
+/** The Photos tab on one page of the list: photosHref, with `page` from the second page on. */
+export const photosPageHref = (list: ListParams, page: number) => {
+  const base = photosHref(list);
+  return page > 1 ? `${base}${base.includes("?") ? "&" : "?"}page=${page}` : base;
+};
 export const personHref = (id: number) => `#/person/${id}`;
+export const twinsHref = (a: number, b: number) => `#/twins/${a}-${b}`;
 
 function withOverlay(base: string, o: Overlay): string {
   const [path, query = ""] = base.split("?");
