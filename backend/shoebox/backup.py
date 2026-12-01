@@ -12,12 +12,12 @@ from pathlib import Path
 
 from sqlmodel import select
 
-from . import editlog
+from . import editlog, places
 from .config import get_settings
 from .db import get_meta, session_scope, set_meta
 from .images import sha256_file
 from .jobs_ctx import NULL_CTX, JobContext
-from .models import EventInstance, EventKind, Face, LooseBack, Person, Photo, Suggestion, utcnow
+from .models import EventInstance, EventKind, Face, LooseBack, Person, Photo, Relationship, Suggestion, utcnow
 from .services import TRUSTED_FIELDS, date_changes, event_date, get_or_create_instance
 
 log = logging.getLogger(__name__)
@@ -118,20 +118,23 @@ def build_truth() -> dict:
         kinds = {k.id: k for k in s.exec(select(EventKind)).all()}
         instances = {i.id: i for i in s.exec(select(EventInstance)).all()}
         people = {p.id: p for p in s.exec(select(Person)).all()}
+        place_names = places.names(s)
         photos_out = []
         for p in s.exec(select(Photo)).all():
             entry: dict = {}
             if p.t_year is not None and p.t_source != "event":
                 entry["date"] = {f[2:]: getattr(p, f) for f in TRUSTED_FIELDS}
-            if p.event_instance_id:
-                inst = instances[p.event_instance_id]
-                entry["event"] = {"kind": kinds[inst.kind_id].name, "label": inst.label}
+            if p.event_ids:
+                entry["events"] = [{"kind": kinds[i.kind_id].name, "label": i.label}
+                                   for i in (instances[e] for e in p.event_ids if e in instances)]
             if p.caption:
                 entry["caption"] = p.caption
-            if p.country or p.state or p.city:
-                entry["place"] = {"country": p.country, "state": p.state, "city": p.city}
-            if p.location:
-                entry["location"] = p.location
+            # Names, not ids: truth.json stays readable, and restores into any database.
+            where = places.place_of(p, place_names)
+            if where["country"] or where["state"] or where["city"]:
+                entry["place"] = {k: where[k] for k in ("country", "state", "city")}
+            if where["location"]:
+                entry["location"] = where["location"]
             if p.rotation_source == "manual":
                 entry["rotation"] = p.rotation
             if p.is_dup_keeper:
@@ -178,9 +181,15 @@ def build_truth() -> dict:
             "generated_at": utcnow().isoformat(),
             "db_id": get_meta(s, "db_id"),
             "people": [
-                {"name": p.name, "birth_year": p.birth_year, "notes": p.notes, "kind": p.kind or "person"}
+                {"name": p.name, "birth_year": p.birth_year, "birth_month": p.birth_month, "birth_day": p.birth_day,
+                 "maiden_name": p.maiden_name, "notes": p.notes, "kind": p.kind or "person"}
                 for p in people.values()
             ],
+            # Family facts people stated, by name: [kind, a, b] (a is b's parent for "parent").
+            "relationships": sorted(
+                [r.kind, people[r.a_id].name, people[r.b_id].name]
+                for r in s.exec(select(Relationship)).all() if r.a_id in people and r.b_id in people
+            ),
             "event_kinds": [
                 {"name": k.name, "month": k.month, "day": k.day} for k in kinds.values() if not k.builtin
             ],
@@ -416,10 +425,16 @@ def restore_truth(truth: dict, ctx: JobContext = NULL_CTX) -> dict:
                 existing = Person(name=person["name"])
                 s.add(existing)
                 s.flush()
-            for f in ("birth_year", "notes"):
+            for f in ("birth_year", "birth_month", "birth_day", "maiden_name", "notes"):
                 changes.append((existing, f, person.get(f)))
             changes.append((existing, "kind", person.get("kind") or "person"))  # older truth files: a person
             editlog.record(s, changes, f"restore person {person['name']}", actor="restore")
+        by_name = {p.name: p for p in s.exec(select(Person)).all()}
+        have = {(r.kind, r.a_id, r.b_id) for r in s.exec(select(Relationship)).all()}
+        for kind, a, b in truth.get("relationships", []):
+            if a in by_name and b in by_name and (kind, by_name[a].id, by_name[b].id) not in have:
+                editlog.record(s, [(Relationship(kind=kind, a_id=by_name[a].id, b_id=by_name[b].id), editlog.CREATED, True)],
+                               f"restore {kind} {a} / {b}", actor="restore")
         for k in truth.get("event_kinds", []):
             if not s.exec(select(EventKind).where(EventKind.name == k["name"])).first():
                 s.add(EventKind(name=k["name"], month=k.get("month"), day=k.get("day")))
@@ -443,18 +458,20 @@ def restore_truth(truth: dict, ctx: JobContext = NULL_CTX) -> dict:
             changes = []
             if "date" in e:
                 changes += [(p, f, e["date"].get(f[2:])) for f in TRUSTED_FIELDS]  # older backups: no months
-            if "event" in e:
-                inst = get_or_create_instance(s, kinds[e["event"]["kind"]], None, e["event"]["label"])
-                changes.append((p, "event_instance_id", inst.id))
+            events = e.get("events") or ([e["event"]] if "event" in e else [])  # older backups: one event
+            if events:
+                insts = [get_or_create_instance(s, kinds[x["kind"]], None, x["label"]) for x in events]
+                changes.append((p, "event_ids", list(dict.fromkeys(i.id for i in insts))))
                 # Dates that came from a dated event aren't stored; derive them again as bulk_update does.
-                if "date" not in e and (ev := event_date(inst)) and (p.t_year is None or p.t_source == "event"):
+                ev = next((d for d in map(event_date, insts) if d), None)
+                if "date" not in e and ev and (p.t_year is None or p.t_source == "event"):
                     changes += date_changes(p, ev, "event")
             if "caption" in e:
                 changes.append((p, "caption", e["caption"]))
             if "place" in e:
-                changes += [(p, f, e["place"].get(f)) for f in ("country", "state", "city")]
+                changes += places.set_changes(s, [p], {f: e["place"].get(f) or "" for f in ("country", "state", "city")})
             if "location" in e:
-                changes.append((p, "location", e["location"]))
+                changes += places.set_changes(s, [p], {"location": e["location"] or ""})
             if "rotation" in e:
                 changes += [(p, "rotation", e["rotation"]), (p, "rotation_source", "manual")]
             if e.get("dup_keeper"):

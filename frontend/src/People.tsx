@@ -4,7 +4,8 @@ import { api, ApiError, faceName, faceUrl, pairLabel, type Cluster, type Face, t
 import { useLongPress, useRemembered, useSaveOnLeave, useTouch } from "./hooks";
 import { gridHref, navigate, photoHref } from "./route";
 
-import { usePeople, useTwins, type Pair } from "./peopleData";
+import { FamilyPanel } from "./Family";
+import { birthdayLabel, daysIn, monthName, usePeople, useTwins, type Pair } from "./peopleData";
 
 export { usePeople, useTwins };
 export type { Pair };
@@ -434,7 +435,8 @@ function PeopleList() {
           <span className="muted small">
             {p.photo_count} photo{p.photo_count === 1 ? "" : "s"}{p.auto_count > 0 && ` (${p.auto_count} to check)`}
             {p.first_year && ` · ${p.first_year}${p.last_year !== p.first_year ? `–${p.last_year}` : ""}`}
-            {p.birth_year && ` · b. ${p.birth_year}`}
+            {p.maiden_name && ` · née ${p.maiden_name}`}
+            {birthdayLabel(p) && ` · b. ${birthdayLabel(p)}`}
           </span>
         </a>
       ))}
@@ -473,6 +475,10 @@ export function PersonPage({ id }: { id: number }) {
   const nameField = useSaveOnLeave((value) => {
     const v = value.trim();
     if (person && v && v !== person.name) save({ name: v });
+  }, id);
+  const maidenField = useSaveOnLeave((value) => {
+    const v = value.trim() || null;
+    if (person && v !== (person.maiden_name ?? null)) save({ maiden_name: v });
   }, id);
   const yearField = useSaveOnLeave((value) => {
     const v = value.trim() ? Number(value) : null;
@@ -521,6 +527,32 @@ export function PersonPage({ id }: { id: number }) {
             {...yearField}
           />
         </label>
+        <div className="field">
+          <span className="field__label">Birthday</span>
+          <div className="field__inline">
+            <select aria-label="Birth month" value={person.birth_month ?? ""}
+              onChange={(e) => {
+                const m = e.target.value ? Number(e.target.value) : null;
+                // A day past the new month's end (Jan 31 → Feb) drops to its last day.
+                const d = m && person.birth_day ? Math.min(person.birth_day, daysIn(m, person.birth_year)) : null;
+                save({ birth_month: m, birth_day: d });
+              }}>
+              <option value="">Month</option>
+              {Array.from({ length: 12 }, (_, i) => <option key={i} value={i + 1}>{monthName(i + 1)}</option>)}
+            </select>
+            <select aria-label="Birth day" value={person.birth_day ?? ""} disabled={!person.birth_month}
+              onChange={(e) => save({ birth_day: e.target.value ? Number(e.target.value) : null })}>
+              <option value="">Day</option>
+              {person.birth_month && Array.from({ length: daysIn(person.birth_month, person.birth_year) }, (_, i) => <option key={i} value={i + 1}>{i + 1}</option>)}
+            </select>
+          </div>
+        </div>
+        {person.kind !== "pet" && (
+          <label className="field">
+            <span className="field__label">Maiden name (last name at birth)</span>
+            <input key={person.maiden_name ?? ""} defaultValue={person.maiden_name ?? ""} placeholder="e.g. Jones" {...maidenField} />
+          </label>
+        )}
         <label className="field">
           <span className="field__label">Same person as…</span>
           <select
@@ -548,6 +580,7 @@ export function PersonPage({ id }: { id: number }) {
         </a>
         {error && <span className="error">{error}</span>}
       </div>
+      <FamilyPanel person={person} />
       {(person.double_photo_ids ?? []).length > 0 && (
         // Why there are more faces here than photos: the same person on two faces of one photo.
         <p className="person-note small">

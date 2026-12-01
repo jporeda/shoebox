@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { api, ApiError, setCollection, type PhotoSummary } from "../src/api";
 import { UNDO_CONFIRM_ABOVE, useUndo } from "../src/hooks";
 import { useNewGrid } from "../src/GridNew";
+import { otherSiteUrl } from "../src/otherSite";
 
 /** A panel sliding up from the bottom over a dimmed screen; tap outside or "Done" to close. */
 export function Sheet({ open, onClose, title, children, full }: {
@@ -46,6 +47,9 @@ export function StatusDot({ status }: { status: PhotoSummary["status"] }) {
  *  Accept at the top; elsewhere, in the top bar over the screen's title, clear of the ⋯ button; with
  *  no top bar (a person's page), at the very top. */
 function pillPlace(): React.CSSProperties {
+  // The naming sheet (phones) covers the photo: just under its header, so Undo is in reach there.
+  const namer = document.querySelector(".t-namer__head")?.getBoundingClientRect();
+  if (namer) return { top: namer.bottom + 6, left: "50%", maxWidth: "calc(100% - 24px)", transform: "translateX(-50%)" };
   const stage = document.querySelector(".t-viewer .t-stage")?.getBoundingClientRect();
   if (stage) {
     return {
@@ -177,11 +181,14 @@ function MenuUndo({ onDone }: { onDone: () => void }) {
   );
 }
 
-/** The ⋯ menu: which collection, reload. Nothing here points at the desktop site: people using this
- *  app never need it. */
+/** The ⋯ menu: which collection, Undo, the look, reload, and the switch to the desktop site (the only
+ *  place this app points at it: asked for by the owner, who uses both). */
 export function Menu({ open, onClose }: { open: boolean; onClose: () => void }) {
   const collections = useQuery({ queryKey: ["collections"], queryFn: api.collections });
   const look = useNewGrid(true);
+  // The photo open right now, if any, opens on the desktop site too.
+  const view = new URLSearchParams(location.hash.split("?")[1] ?? "").get("view");
+  const desktop = otherSiteUrl("desktop", view ? Number(view) : null);
   return (
     <Sheet open={open} onClose={onClose} title="Shoebox">
       {(collections.data?.length ?? 0) > 1 && (
@@ -219,6 +226,12 @@ export function Menu({ open, onClose }: { open: boolean; onClose: () => void }) 
           <button className="t-row" onClick={() => location.reload()}>
             <span>Reload</span>
           </button>
+          {desktop && (
+            <a className="t-row" href={desktop}>
+              <span>Desktop site</span>
+              <span className="t-muted" aria-hidden>↗</span>
+            </a>
+          )}
         </div>
       </section>
     </Sheet>

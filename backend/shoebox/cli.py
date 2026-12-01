@@ -13,6 +13,8 @@ def main(argv: list[str] | None = None) -> None:
     serve = sub.add_parser("serve", help="run the web UI and API")
     serve.add_argument("--host", default="0.0.0.0")
     serve.add_argument("--port", type=int, default=8000)
+    serve.add_argument("--workers", type=int, default=1,
+                       help="web processes answering at once (each also migrates at startup, one at a time)")
     sub.add_parser("worker", help="run the background job worker")
     run = sub.add_parser("run", help="run one job synchronously (e.g. ingest, export, restore)")
     run.add_argument("job")
@@ -24,7 +26,7 @@ def main(argv: list[str] | None = None) -> None:
     if args.cmd == "serve":
         import uvicorn
 
-        uvicorn.run("shoebox.app:app", host=args.host, port=args.port)
+        uvicorn.run("shoebox.app:app", host=args.host, port=args.port, workers=max(1, args.workers))
     elif args.cmd == "worker":
         from .jobs import worker_loop
 

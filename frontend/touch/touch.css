@@ -143,7 +143,7 @@ a { color: var(--accent); }
 /* Undo: a small pill at the top (placed by UndoToast: in the top bar, or over the photo), never over
    the buttons at the bottom. */
 .t-toast {
-  position: fixed; z-index: 60; display: inline-flex; align-items: center; gap: 4px; width: max-content;
+  position: fixed; z-index: 90; display: inline-flex; align-items: center; gap: 4px; width: max-content;
   min-height: 40px; padding: 2px 4px 2px 14px; border-radius: 999px;
   background: #2b2a28; color: #fff; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25); animation: t-drop 0.16s ease-out;
 }
@@ -177,22 +177,10 @@ a { color: var(--accent); }
   position: relative; aspect-ratio: 1; padding: 0; border: 0; background: var(--panel-2); overflow: hidden; cursor: pointer;
 }
 .t-tile img { width: 100%; height: 100%; object-fit: cover; display: block; }
-.t-tile.is-selected { outline: 3px solid var(--accent); outline-offset: -3px; }
-.t-tile.is-selecting img { opacity: 0.85; }
-.t-tile.is-selected img { opacity: 1; }
-.t-tile__check {
-  position: absolute; top: 6px; left: 6px; width: 24px; height: 24px; border-radius: 12px; border: 2px solid #fff;
-  background: rgba(0, 0, 0, 0.25); color: #fff; font-size: 14px; line-height: 20px; text-align: center;
-}
-.t-tile.is-selected .t-tile__check { background: var(--accent); }
 .t-dot { position: absolute; right: 6px; bottom: 6px; width: 10px; height: 10px; border-radius: 5px; border: 1.5px solid #fff; box-shadow: 0 0 2px rgba(0,0,0,.4); }
 .t-dot--untagged { background: #9b9891; }
 .t-dot--inferred { background: var(--warn); }
 .t-dot--reviewed { background: var(--ok); }
-.t-selbar {
-  display: flex; gap: 6px; align-items: center; padding: 8px 10px; border-top: 1px solid var(--border); background: var(--panel); overflow-x: auto;
-}
-.t-selbar__count { font-weight: 600; white-space: nowrap; margin-right: auto; padding-right: 6px; }
 
 /* ---- viewer ---- */
 .t-viewer { height: 100%; display: flex; flex-direction: column; background: #000; position: relative; }
@@ -450,7 +438,6 @@ a { color: var(--accent); }
 /* photos */
 [data-look="harvest"] .t-filterbar { background: var(--bg); border-bottom-color: var(--rule); }
 [data-look="harvest"] .t-filterbar__count { font-size: var(--text-sm); }
-[data-look="harvest"] .t-selbar { background: var(--panel); border-top-color: var(--rule); box-shadow: var(--shadow-2); }
 [data-look="harvest"] .t-dot { border-color: var(--panel); box-shadow: var(--shadow-1); }
 [data-look="harvest"] .t-dot--untagged { background: var(--panel); box-shadow: inset 0 0 0 2px var(--muted); }
 [data-look="harvest"] .t-grid.grid--new .jtile { border-radius: 3px; }
@@ -509,11 +496,9 @@ a { color: var(--accent); }
   [data-look="harvest"] .t-queue__head { margin-bottom: 4px; }
   [data-look="harvest"] .t-queue__head .t-btn { min-height: 40px; padding: 6px 14px; }
 }
-/* In the queue the guess comes first, then nearby dates, then the Estimate and Exact boxes. */
+/* In the queue: the Estimate and Exact boxes (with their suggestions inside), then Clear date. */
 [data-look="harvest"] .t-queue .t-date { gap: 8px; }
 [data-look="harvest"] .t-queue .t-date__now:has(.t-status-inferred) { display: none; }
-[data-look="harvest"] .t-queue .t-date > .t-btn--big { order: 1; min-height: 64px; }
-[data-look="harvest"] .t-queue .t-date > .t-choices { order: 2; }
 [data-look="harvest"] .t-queue .t-date > .t-fold { order: 3; }
 [data-look="harvest"] .t-queue .t-date > .t-date__clear { order: 4; }
 [data-look="harvest"] .t-queue .t-date > .t-error { order: 5; }
@@ -624,3 +609,185 @@ a { color: var(--accent); }
 .t-panel .t-face--named.is-active { box-shadow: 0 0 0 2px var(--box-named) inset; }
 .t-panel .t-face--guess.is-active { box-shadow: 0 0 0 2px var(--box-guess) inset; }
 .t-panel .t-face--unknown.is-active { box-shadow: 0 0 0 2px var(--box-unknown) inset; }
+/* A long name ("Ana Smith or Ben Smith") keeps the line to itself; the count drops below it. */
+.t-subhead { flex-wrap: wrap; row-gap: 0; }
+.t-subhead__title { min-width: min(60%, 14em); }
+.t-subhead > .t-muted { flex: 0 1 auto; padding-left: 4px; }
+
+/* Face numbers: the same number on a box on the photo and on its card in the People list, in the
+   box's colour, so you can tell which name goes with which face. The picked one grows. */
+.t-face-num {
+  display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 20px; padding: 0 5px;
+  border-radius: 10px; font-size: 12px; font-weight: 800; line-height: 1; color: #111;
+  box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.9), 0 1px 3px rgba(0, 0, 0, 0.4); pointer-events: none;
+}
+.t-face-num--named { background: var(--box-named); }
+.t-face-num--guess { background: var(--box-guess); }
+.t-face-num--unknown { background: var(--box-unknown); color: #fff; }
+.t-box__num {
+  position: absolute; top: -10px; left: -10px; transform: scale(calc(1 / var(--zoom, 1))); transform-origin: top left;
+}
+.t-box.is-active .t-box__num { transform: scale(calc(1.35 / var(--zoom, 1))); }
+.t-face__crop { position: relative; }
+.t-face__num { position: absolute; top: 3px; left: 3px; }
+.t-face.is-active .t-face__num { transform: scale(1.2); transform-origin: top left; }
+
+/* The face you picked: a blue dashed ring around its box on the photo AND around its card in the
+   list, a colour and pattern nothing else uses, so the pair stands out from the other faces. */
+.t-viewer { --picked: #0a84ff; }
+.t-box.is-active { outline: 3px dashed var(--picked); outline-offset: 3px; }
+.t-panel .t-face.is-active { outline: 3px dashed var(--picked); outline-offset: 3px; }
+
+/* Location: a typing box with its own list of places used before (most recent first). */
+.t-combo { position: relative; }
+.t-combo__box { position: relative; display: flex; }
+.t-combo__box input { padding-right: 52px; }
+.t-combo__toggle {
+  position: absolute; right: 2px; top: 2px; bottom: 2px; width: 48px; border: 0; border-radius: 8px;
+  background: none; color: var(--muted); font-size: 18px; cursor: pointer; touch-action: manipulation;
+}
+.t-combo__list {
+  list-style: none; margin: 4px 0 0; padding: 4px; max-height: 240px; overflow-y: auto; z-index: 4;
+  border: 1px solid var(--border); border-radius: 12px; background: var(--panel); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.15);
+}
+.t-combo__list button {
+  display: block; width: 100%; min-height: var(--tap); padding: 8px 12px; border: 0; border-radius: 8px;
+  background: none; text-align: left; color: var(--text); font: inherit; cursor: pointer;
+}
+.t-combo__list button:active, .t-combo__list button[aria-selected="true"] { background: var(--panel-2); }
+.t-combo__recent { margin-top: 8px; }
+.t-combo__recent .t-chip { min-height: var(--tap); max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.t-combo__recent .t-chip:disabled { opacity: 1; cursor: default; }
+/* Exact box: the three years used most recently, one tap fills Year. */
+.t-recent-years { margin: 2px 0 6px; }
+.t-recent-years .t-chip { min-height: var(--tap); min-width: 64px; font-variant-numeric: tabular-nums; }
+/* The Year box's list hangs over what's below it, so the row of three fields doesn't jump. */
+.t-fold__exact .t-combo__list { position: absolute; left: 0; right: 0; top: 100%; }
+.t-fold__exact .t-combo__box input { padding-right: 40px; }
+.t-fold__exact .t-combo__toggle { width: 36px; }
+/* A date someone set, in a box's heading: bold and dark, so it reads as set (placeholders stay grey). */
+.t-fold__now.is-set { font-size: 15px; font-weight: 700; color: var(--text); font-variant-numeric: tabular-nums; }
+/* Suggested dates at the top of the Estimate or Exact box they belong to. */
+.t-suggest { margin-bottom: 8px; }
+.t-suggest__chip { min-height: var(--tap); padding: 6px 12px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.t-suggest__sub { font-weight: 400; font-size: 13px; color: var(--muted); }
+/* A person's (or twins') page header: on an iPad, "‹ People", the name and "471 photos · twin of …";
+   on a phone, one compact line (Rosie): "‹", the name (cut short if long) and "· 471". */
+.t-subhead__short { display: none; }
+@media (max-width: 767px) {
+  .t-person-page .t-subhead { flex-wrap: nowrap; }
+  .t-person-page .t-subhead__word, .t-person-page .t-subhead__long { display: none; }
+  .t-person-page .t-subhead__short { display: inline; }
+  .t-person-page .t-subhead__back { min-width: var(--tap); padding: 0 8px; font-size: 22px; }
+  .t-person-page .t-subhead__title { min-width: 0; }
+  .t-person-page .t-subhead > .t-subhead__count { flex: none; padding-left: 0; white-space: nowrap; }
+}
+.t-subhead__back { white-space: nowrap; flex-direction: row; align-items: center; }
+
+/* On a phone, what looks like a name box: a button that opens the naming sheet. */
+.t-fieldbtn {
+  width: 100%; min-height: var(--tap); padding: 8px 12px; text-align: left; font: inherit; font-size: 16px; color: var(--muted);
+  border: 1px solid var(--border); border-radius: 10px; background: var(--panel); cursor: text;
+}
+[data-look="harvest"] .t-fieldbtn { border-color: var(--field); border-radius: var(--r-control); }
+
+/* The naming sheet (phones): fills the space above the keyboard (top and height set from
+   visualViewport), so the face, the box and the people list are all in view while typing. */
+.t-namer {
+  position: fixed; left: 0; right: 0; z-index: 80; display: flex; flex-direction: column;
+  background: var(--bg); padding-left: env(safe-area-inset-left); padding-right: env(safe-area-inset-right);
+}
+.t-namer__head {
+  flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 44px;
+  padding: max(env(safe-area-inset-top), 0px) 4px 0; border-bottom: 1px solid var(--border); touch-action: none;
+}
+.t-namer__count { font-weight: 700; font-size: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.t-namer__ignore { color: var(--bad); }
+.t-namer__face { flex: none; display: flex; gap: 10px; align-items: center; padding: 8px 12px; }
+.t-namer__zoom { padding: 0; border: 0; background: none; border-radius: 10px; overflow: hidden; flex: none; }
+.t-namer__face .facezoom__view { border-radius: 10px; }
+.t-namer__thumb { position: relative; flex: none; border-radius: 8px; overflow: hidden; max-height: 112px; }
+.t-namer__thumb img { width: 100%; height: 100%; display: block; object-fit: cover; }
+.t-namer__thumb span { position: absolute; border: 2px solid var(--picked, #0a84ff); border-radius: 3px; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.5); }
+.t-namer__input { flex: none; display: flex; gap: 8px; padding: 0 12px 8px; }
+.t-namer__input input {
+  flex: 1; min-width: 0; min-height: 48px; padding: 8px 12px; font-size: 17px;
+  border: 1px solid var(--border); border-radius: 10px; background: var(--panel); color: var(--text);
+}
+.t-namer__error { margin: 0 12px 6px; }
+.t-namer__list { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; list-style: none; margin: 0; padding: 0 8px 8px; }
+.t-namer__row {
+  display: flex; align-items: center; gap: 10px; width: 100%; min-height: 52px; padding: 4px 8px; border: 0; border-radius: 10px;
+  background: none; color: var(--text); font: inherit; font-size: 17px; text-align: left; cursor: pointer;
+}
+.t-namer__row:active { background: var(--panel-2); }
+.t-namer__row.is-guess { font-weight: 700; }
+.t-namer__avatar { flex: none; width: 40px; height: 40px; border-radius: 50%; object-fit: cover; background: var(--panel-2);
+  display: inline-flex; align-items: center; justify-content: center; font-weight: 700; color: var(--muted); }
+.t-namer__avatar--guess { background: var(--box-guess, #ffd60a); color: #2a2000; }
+.t-namer__pair { display: flex; align-items: stretch; gap: 4px; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); margin: 2px 0; }
+.t-namer__pair .t-namer__row { flex: 1; min-width: 0; }
+.t-namer__either { flex: none; min-width: 64px; border: 0; border-left: 1px solid var(--border); background: none; color: var(--accent);
+  font: inherit; font-size: 14px; font-weight: 600; }
+
+/* Phones: the photo's bar (‹ Back, the count, ‹ ›) sits above the photo instead of over it, so
+   nothing covers the picture or its face boxes. The panel's body is the one thing that scrolls. */
+@media (max-width: 767px) {
+  .t-viewer__bar {
+    position: relative; flex: none; padding: calc(var(--safe-t) + 4px) 10px 4px;
+    background: inherit; pointer-events: auto; z-index: 6;
+  }
+  .t-viewer__bar .t-btn--glass { min-height: 40px; }
+}
+.t-panel__body { flex: 1 1 auto; min-height: 0; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+/* Phones: the whole panel scrolls (drag anywhere on it, the date line included); its tabs stay
+   pinned at the top while the rest moves. */
+@media (max-width: 767px) {
+  .t-panel { overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+  .t-panel__body { flex: none; overflow: visible; min-height: auto; }
+  .t-panel__tabs { position: sticky; top: 0; z-index: 2; background: var(--bg); }
+}
+
+/* ---- a person's details (birthday, maiden name) ---- */
+.t-subhead__edit { white-space: nowrap; flex: 0 0 auto; order: 9; margin-left: auto; }
+.t-persondetails { padding: 4px 4px 12px; }
+.t-persondetails__birthday { display: grid; grid-template-columns: 1.6fr 1fr 1.1fr; gap: 8px; }
+.t-persondetails__birthday select, .t-persondetails__birthday input { min-width: 0; }
+.t-namer__nee { margin-left: auto; padding-left: 8px; white-space: nowrap; }
+
+/* ---- a person's family (Details sheet) ---- */
+.t-family { padding: 0 4px 16px; }
+.t-family__list { list-style: none; margin: 0 0 12px; padding: 0; border: 1px solid var(--border); border-radius: 12px; background: var(--panel); overflow: hidden; }
+.t-family__row { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-top: 1px solid var(--border); min-height: var(--tap); }
+.t-family__row:first-child { border-top: 0; }
+.t-family__who { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; padding: 0; border: 0; background: none; color: inherit; text-align: left; font: inherit; cursor: pointer; }
+.t-family__avatar { width: 40px; height: 40px; border-radius: 20px; object-fit: cover; background: var(--panel-2); flex: 0 0 auto; }
+.t-family__text { display: flex; flex-direction: column; min-width: 0; }
+.t-family__name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.t-family__rel { font-size: 14px; }
+.t-family__row.is-worked-out .t-family__rel { font-style: italic; }
+.t-family__actions { display: flex; gap: 6px; flex: 0 0 auto; }
+.t-family__add { display: grid; grid-template-columns: 1fr 1fr auto; gap: 8px; align-items: center; }
+.t-family__add input { grid-column: 1 / 3; }
+.t-family__add select, .t-family__add input { min-width: 0; min-height: var(--tap); font-size: 16px; border: 1px solid var(--border); border-radius: 10px; padding: 0 10px; background: var(--panel); color: inherit; }
+
+/* Stepping between photos on a phone: an open panel is always the same height (not its contents'),
+   so the photo keeps its size from one photo to the next whatever the tab holds or while it loads.
+   While the next photo's details load, the last panel stays in place, faded. */
+@media (max-width: 767px) {
+  .t-panel.is-open { height: 62dvh; }
+}
+.t-panel.is-held { pointer-events: none; }
+.t-panel.is-held > * { opacity: 0.45; }
+
+/* Photos tab: 20 photos a page, Previous / Next and the page list under them. */
+.t-pager {
+  grid-column: 1 / -1; display: flex; align-items: center; justify-content: center; gap: 10px;
+  padding: 16px 12px calc(16px + var(--safe-b, 0px));
+}
+.t-pager .t-btn { flex: none; min-height: var(--tap, 44px); }
+.t-pager .t-btn:disabled { opacity: 0.4; }
+.t-pager__page select {
+  min-height: var(--tap, 44px); padding: 0 10px; border-radius: 12px; border: 1px solid var(--border);
+  background: var(--panel); color: var(--text); font: inherit;
+}

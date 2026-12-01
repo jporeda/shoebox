@@ -43,3 +43,9 @@ export const CONFIRMED_NAMES = "shoebox.touch.boxNames";
 export const ESTIMATED_NAMES = "shoebox.touch.guessNames";
 /** Those names as first names only ("Ana" for "Ana Smith", "Ana or Ben" for twins). */
 export const FIRST_NAMES = "shoebox.touch.firstNames";
+/** Full names with the last name people were born with ("Mary Jones", née Jones, for Mary Smith). */
+export const MAIDEN_NAMES = "shoebox.touch.maidenNames";
+/** A number on each face box and its card in the People list (same number on both). */
+export const FACE_NUMBERS = "shoebox.touch.faceNumbers";
+/** On a phone, a photo opens with its panel on the People tab instead of folded to a summary. */
+export const OPEN_PEOPLE = "shoebox.touch.openPeople";

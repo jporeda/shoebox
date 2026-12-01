@@ -21,13 +21,28 @@ export type Job = S["JobOut"];
 export type JobType = S["JobIn"]["type"];
 export type Stats = S["Stats"];
 export type Back = S["BackOut"];
+export type FamilyOut = S["FamilyOut"];
+export type Relative = S["RelativeOut"];
+/** What someone is to a person: "parent", "aunt_uncle", … */
+export type Relation = S["FamilyIn"]["relation"];
 export type BackKind = Back["kind"];
 export type ClaudeEstimate = S["ClaudeEstimate"];
 export type Face = S["FaceOut"];
 export type Cluster = S["ClusterOut"];
 export type Person = S["PersonOut"];
+/** Twins as one entry, "Ana or Ben": the photos where it isn't known which of them it is. */
+export type TwinPair = S["TwinPairOut"];
+/** A location, country, state or city name photos point at (fixed once for every photo). */
+export type PlaceName = S["PlaceNameOut"];
+export type PlaceKind = PlaceName["kind"];
 export type BatchOut = S["BatchOut"];
 export type ReviewGroup = S["ReviewGroup"];
+/** A planned export: a token, the copies (folder path and file name each), and photos left out with why. */
+export type ExportSelection = {
+  token: string;
+  files: { photo_id: number; path: string }[];
+  skipped: { photo_id: number; reason: string }[];
+};
 
 export type ListParams = {
   album_id?: number;
@@ -42,10 +57,17 @@ export type ListParams = {
   years?: string;
   people?: string;
   people_mode?: "all" | "any";
+  /** Twins as one, "A,B": the photos with an "A or B" face. */
+  pair?: string;
   events?: string;
 };
 
-export class ApiError extends Error {}
+export class ApiError extends Error {
+  /** The HTTP status and the server's `detail` as sent (an object for some refusals, e.g. a merge). */
+  constructor(message: string, readonly status?: number, readonly detail?: unknown) {
+    super(message);
+  }
+}
 
 /** A random id for this browser, so Undo takes back this device's own edits, not another's. */
 const CLIENT_ID = (() => {
@@ -73,13 +95,15 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
   });
   if (!res.ok) {
     let detail = res.statusText;
+    let raw: unknown;
     try {
       const body = await res.json();
+      raw = body.detail;
       detail = typeof body.detail === "string" ? body.detail : JSON.stringify(body.detail);
     } catch {
       /* not JSON */
     }
-    throw new ApiError(detail);
+    throw new ApiError(detail, res.status, raw);
   }
   return res.json() as Promise<T>;
 }
@@ -95,7 +119,13 @@ function qs(params: Record<string, unknown>): string {
 
 export const api = {
   albums: () => call<Album[]>("/albums"),
-  photos: (p: ListParams) => call<PhotoPage>(`/photos${qs(p)}`),
+  /** A list of photos; `offset` / `limit` for one page of it, `around` for the page holding a photo. */
+  photos: (p: ListParams & { offset?: number; limit?: number; around?: number }) => call<PhotoPage>(`/photos${qs(p)}`),
+  /** Plan an export of these photos; each copy is then fetched by exportCopyUrl (or all at once, exportZipUrl). */
+  exportSelection: (photo_ids: number[]) =>
+    call<ExportSelection>("/export/selections", { method: "POST", body: JSON.stringify({ photo_ids }) }),
+  exportCopyUrl: (token: string, photo_id: number) => `/api/export/selections/${token}/photos/${photo_id}`,
+  exportZipUrl: (token: string) => `/api/export/selections/${token}/zip`,
   photo: (id: number) => call<PhotoDetail>(`/photos/${id}`),
   update: (body: BulkUpdate) => call<BulkResult>("/photos", { method: "PATCH", body: JSON.stringify(body) }),
   keeper: (id: number) => call<PhotoDetail>(`/photos/${id}/keeper`, { method: "POST" }),
@@ -109,10 +139,16 @@ export const api = {
   eventKinds: () => call<EventKind[]>("/event-kinds"),
   places: () => call<Place[]>("/places"),
   locations: () => call<string[]>("/locations"),
+  placeNames: () => call<PlaceName[]>("/place-names"),
+  /** Rename everywhere; `merge`: onto another name that reads the same, moving its photos there. */
+  renamePlaceName: (id: number, name: string, merge = false) =>
+    call<S["PlaceNameResult"]>(`/place-names/${id}`, { method: "PATCH", body: JSON.stringify({ name, merge }) }),
+  deletePlaceName: (id: number) => call<{ batch_id: string | null }>(`/place-names/${id}`, { method: "DELETE" }),
   addEventKind: (name: string) =>
     call<EventKind>("/event-kinds", { method: "POST", body: JSON.stringify({ name }) }),
   eventInstances: () => call<EventInstance[]>("/event-instances"),
   years: () => call<YearCount[]>("/years"),
+  recentYears: () => call<number[]>("/recent-years"),
   settings: () => call<SettingsInfo>("/settings"),
   saveSettings: (body: { twin_margin_percent?: number; snapshot_gap_minutes?: number }) =>
     call<SettingsInfo>("/settings", { method: "PUT", body: JSON.stringify(body) }),
@@ -124,9 +160,17 @@ export const api = {
   cancelJob: (id: number) => call<{ ok: boolean }>(`/jobs/${id}/cancel`, { method: "POST" }),
   stats: () => call<Stats>("/stats"),
   people: () => call<Person[]>("/people"),
+  twinPairs: () => call<TwinPair[]>("/twin-pairs"),
   createPerson: (name: string) => call<Person>("/people", { method: "POST", body: JSON.stringify({ name }) }),
-  updatePerson: (id: number, body: { name?: string; birth_year?: number | null; notes?: string | null; kind?: "person" | "pet" }) =>
+  updatePerson: (id: number, body: {
+    name?: string; birth_year?: number | null; birth_month?: number | null; birth_day?: number | null;
+    maiden_name?: string | null; notes?: string | null; kind?: "person" | "pet";
+  }) =>
     call<Person>(`/people/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
+  family: (id: number) => call<FamilyOut>(`/people/${id}/family`),
+  addRelative: (id: number, body: { relation: Relation; other_id?: number; name?: string }) =>
+    call<FamilyOut>(`/people/${id}/family`, { method: "POST", body: JSON.stringify(body) }),
+  removeRelationship: (relationshipId: number) => call<BatchOut>(`/relationships/${relationshipId}`, { method: "DELETE" }),
   mergePerson: (id: number, into_id: number) =>
     call<BatchOut>(`/people/${id}/merge`, { method: "POST", body: JSON.stringify({ into_id }) }),
   personFaces: (id: number) => call<Face[]>(`/people/${id}/faces`),

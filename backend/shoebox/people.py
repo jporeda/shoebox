@@ -354,6 +354,36 @@ def person_for_name(s: Session, name: str) -> tuple[Person, list]:
     return person, [(person, editlog.CREATED, True)]
 
 
+def twin_ids(s: Session, person_id: int) -> set[int]:
+    """The people this one is paired with on a live "one of two" face (twins)."""
+    rows = s.exec(select(Face.person_id, Face.alt_person_id).where(
+        Face.ignored == False, Face.alt_person_id != None,  # noqa: E711,E712
+        (Face.person_id == person_id) | (Face.alt_person_id == person_id))).all()
+    return {b if a == person_id else a for a, b in rows}
+
+
+def faces_of(s: Session, person_id: int):
+    """Which faces count as this person's (their page, the grid's people filter, their photo count).
+    Most people: every face named them, the app's own namings and "one of two" faces included. A
+    twin: only faces a person confirmed as them; the "Ana or Ben" faces have their own page."""
+    if twin_ids(s, person_id):
+        return (Face.person_id == person_id) & (Face.alt_person_id == None) & (Face.source != "auto") & (Face.ignored == False)  # noqa: E711,E712
+    return (Face.person_id == person_id) | (Face.alt_person_id == person_id)
+
+
+def pair_faces(a: int, b: int):
+    """The "Ana or Ben" faces of one pair of twins, whichever way round they were named."""
+    return (Face.ignored == False) & (  # noqa: E712
+        ((Face.person_id == a) & (Face.alt_person_id == b)) | ((Face.person_id == b) & (Face.alt_person_id == a)))
+
+
+def twin_pairs(s: Session) -> list[tuple[int, int]]:
+    """Every pair of twins with a live "one of two" face, each pair once (smaller id first)."""
+    rows = s.exec(select(Face.person_id, Face.alt_person_id).where(
+        Face.ignored == False, Face.alt_person_id != None, Face.person_id != None).distinct()).all()  # noqa: E711,E712
+    return sorted({tuple(sorted((a, b))) for a, b in rows})
+
+
 def name_order(name: str) -> tuple[str, str]:
     """How the two names of a pair (twins) are ordered: alphabetically, so it's always "Ana or Ben"."""
     return (name.lower(), name)
@@ -368,7 +398,10 @@ def twin_deductions(s: Session, changes: list[tuple]) -> list[tuple]:
     - one person can't be in a photo twice, so once Ana is confirmed on one face, another face
       that's "Ana or Ben" is Ben (and an "Ana or Ben?" suggestion becomes "Ben?");
     - if the app found both twins in a photo and one face is set to "Ana or Ben", the face it
-      took for the other twin is just as uncertain, so it becomes "Ana or Ben" too.
+      took for the other twin is just as uncertain, so it becomes "Ana or Ben" too;
+    - setting a face to "Ana or Ben" where the twins were both named (Ana here, Ben there) says
+      someone isn't sure which is which after all: the other twin's face goes back to "Ana or Ben"
+      as well, instead of the first rule turning this one straight back into Ana.
 
     Works on the photos' faces as they'll be after ``changes``, and returns the extra changes to
     record in the same batch, so one Undo takes back both."""
@@ -386,6 +419,21 @@ def twin_deductions(s: Session, changes: list[tuple]) -> list[tuple]:
     def put(fid: int, field: str, value) -> None:
         state[fid][field] = value
         extra.append((by_id[fid], field, value))
+
+    # Faces set to "Ana or Ben" by this change: the twin named on another face of the photo is
+    # now just as uncertain.
+    made_pairs = {obj.id for obj, field, value in changes if isinstance(obj, Face) and field == "alt_person_id" and value}
+    for fid in made_pairs:
+        st = state.get(fid)
+        if not st or st["ignored"] or not (st["person_id"] and st["alt_person_id"]):
+            continue
+        pair = (st["person_id"], st["alt_person_id"])  # already in "Ana or Ben" order
+        for j in state:
+            other = state[j]
+            if (j != fid and by_id[j].photo_id == by_id[fid].photo_id and not other["ignored"]
+                    and other["person_id"] in pair and not other["alt_person_id"] and other["source"] != "auto"):
+                put(j, "person_id", pair[0])
+                put(j, "alt_person_id", pair[1])
 
     for _ in range(len(faces)):  # a deduction can settle another face in the photo; stop when none do
         changed = False
@@ -576,8 +624,12 @@ def merge_people(s: Session, source_id: int, target_id: int) -> Optional[str]:
         alt = target_id if f.alt_person_id == source_id else f.alt_person_id
         # "Sam or Sammy", once Sammy turns out to be Sam, is just Sam.
         changes += [(f, "person_id", first), (f, "alt_person_id", None if alt == first else alt)]
-    if dst.birth_year is None and src.birth_year is not None:
-        changes.append((dst, "birth_year", src.birth_year))
+    for field in ("birth_year", "birth_month", "birth_day", "maiden_name"):  # what only the other one had
+        if getattr(dst, field) is None and getattr(src, field) is not None:
+            changes.append((dst, field, getattr(src, field)))
+    from .family import merge_changes
+
+    changes += merge_changes(s, source_id, target_id)
     if src.kind == "pet" and dst.kind != "pet":  # "person" is only the default; "pet" was tagged on purpose
         changes.append((dst, "kind", "pet"))
     return editlog.record(s, changes, f"merge {src.name} into {dst.name}")

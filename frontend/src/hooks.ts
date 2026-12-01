@@ -8,6 +8,8 @@ export const useEventKinds = () => useQuery({ queryKey: ["eventKinds"], queryFn:
 export const usePlaces = () => useQuery({ queryKey: ["places"], queryFn: api.places });
 export const useLocations = () => useQuery({ queryKey: ["locations"], queryFn: api.locations });
 export const useYears = () => useQuery({ queryKey: ["years"], queryFn: api.years });
+/** Years set as exact dates, the most recently set first (the Exact box's recent years). */
+export const useRecentYears = () => useQuery({ queryKey: ["recentYears"], queryFn: api.recentYears });
 export const useEventInstances = () => useQuery({ queryKey: ["eventInstances"], queryFn: api.eventInstances });
 const ACTIVE = ["queued", "running", "cancelling"];
 
@@ -101,8 +103,20 @@ export function useSaveOnLeave(save: (value: string, leaving: boolean) => void, 
   };
 }
 
-export const usePhotos = (list: ListParams) =>
-  useQuery({ queryKey: ["photos", list], queryFn: () => api.photos(list), placeholderData: (prev) => prev });
+export const usePhotos = (list: ListParams & { limit?: number }, enabled = true) =>
+  useQuery({ queryKey: ["photos", list], queryFn: () => api.photos(list), placeholderData: (prev) => prev, enabled });
+
+/** Photos a page, where a list is shown a page at a time (the touch app's Photos tab). */
+export const PAGE_SIZE = 20;
+
+/** One page of a list (1 = the first), fetched on its own: only the photos shown. */
+export const usePhotoPage = (list: ListParams, page: number, enabled = true) =>
+  useQuery({
+    queryKey: ["photos", list, "page", page],
+    queryFn: () => api.photos({ ...list, offset: (page - 1) * PAGE_SIZE, limit: PAGE_SIZE }),
+    placeholderData: (prev) => prev,
+    enabled,
+  });
 
 /** Bulk edit; patches cached photo lists in place so the grid doesn't reload. */
 export function useUpdatePhotos() {
@@ -122,6 +136,7 @@ export function useUpdatePhotos() {
       qc.invalidateQueries({ queryKey: ["places"] });
       qc.invalidateQueries({ queryKey: ["locations"] });
       qc.invalidateQueries({ queryKey: ["years"] });
+      qc.invalidateQueries({ queryKey: ["recentYears"] });
     },
   });
 }

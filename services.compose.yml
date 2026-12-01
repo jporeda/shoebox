@@ -33,7 +33,9 @@ services:
   # http://<this Mac>.local:8001 to the Home Screen (SHOEBOX_BIND opens it to the network too).
   touch:
     <<: *common
-    command: ["python", "-m", "shoebox.cli", "serve", "--port", "8001"]
+    # Several web processes, so one person's slow request (a big photo, a face being found) doesn't
+    # hold up everyone else's. TOUCH_WORKERS in private/.env changes it; each takes some memory.
+    command: ["python", "-m", "shoebox.cli", "serve", "--port", "8001", "--workers", "${TOUCH_WORKERS:-6}"]
     environment:
       SHOEBOX_FRONTEND: /app/frontend/dist-touch
     ports:

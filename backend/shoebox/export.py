@@ -27,7 +27,7 @@ from .db import session_scope
 from .exif import ExifTool, escape
 from .jobs_ctx import NULL_CTX, JobContext
 from .faces import rotate_box
-from . import geo
+from . import geo, places
 from .models import Album, EventInstance, EventKind, Face, Person, Photo
 
 log = logging.getLogger(__name__)
@@ -77,8 +77,8 @@ class ExportItem:
     rotation: int
     scan_datetime: str | None
     caption: str | None
-    event_kind: str | None
-    event_label: str | None
+    # Each of the photo's events, as (kind, label): ("Christmas", "Christmas 1985").
+    events: list[tuple[str, str]]
     keywords: list[str] = field(default_factory=list)
     hierarchical: list[str] = field(default_factory=list)
     people: list[str] = field(default_factory=list)
@@ -144,6 +144,7 @@ def build_plan(session: Session) -> list[ExportItem]:
     kinds = {k.id: k for k in session.exec(select(EventKind)).all()}
     instances = {i.id: i for i in session.exec(select(EventInstance)).all()}
     photos = session.exec(select(Photo).where(Photo.missing == False)).all()  # noqa: E712
+    place_names = places.names(session)
     everyone = session.exec(select(Person)).all()
     names = {p.id: p.name for p in everyone}
     pet_ids = {p.id for p in everyone if p.kind == "pet"}
@@ -173,8 +174,7 @@ def build_plan(session: Session) -> list[ExportItem]:
         inferred = False
         year = p.t_year if trusted else None
         album = albums[p.album_id]
-        inst = instances.get(p.event_instance_id) if p.event_instance_id else None
-        kind = kinds[inst.kind_id] if inst else None
+        insts = [instances[e] for e in (p.event_ids or []) if e in instances]
         it = ExportItem(
             photo_id=p.id,
             rel_path=p.rel_path,
@@ -196,21 +196,17 @@ def build_plan(session: Session) -> list[ExportItem]:
             rotation=p.rotation,
             scan_datetime=p.scan_datetime,
             caption=p.caption,
-            event_kind=kind.name if kind else None,
-            event_label=inst.label if inst else None,
-            country=p.country,
-            state=p.state,
-            city=p.city,
-            location=p.location,
+            events=[(kinds[i.kind_id].name, i.label) for i in insts],
+            **places.place_of(p, place_names),
         )
         if it.dated:
             it.cal = export_calendar_date(it.year, it.month, it.day, it.precision, it.months)
         kw, hier = [], []
-        if kind:
-            kw.append(kind.name)
-            hier.append(f"Events|{kind.name}|{inst.label}")
-            if inst.label != kind.name:
-                kw.append(inst.label)
+        for kind, label in it.events:
+            kw.append(kind)
+            hier.append(f"Events|{kind}|{label}")
+            if label != kind:
+                kw.append(label)
         for f in sorted(faces_by_photo.get(p.id, []), key=lambda f: f.x):
             it.faces.append((_face_name(f, names), *rotate_box((f.x, f.y, f.w, f.h), f.frame_rotation, p.rotation)))
         mine = faces_by_photo.get(p.id, [])
@@ -268,8 +264,8 @@ def description(it: ExportItem) -> str:
     lines = []
     if place_label(it):
         lines.append(place_label(it))
-    if it.event_label or it.event_kind:
-        lines.append(it.event_label or it.event_kind)
+    if it.events:
+        lines.append(", ".join(label for _, label in it.events))
     if it.caption and it.caption.strip():
         lines.append(it.caption.strip())
     w, h = _dims(it, it.rotation)
@@ -340,8 +336,8 @@ def tag_args(it: ExportItem, tz: str, ext: str) -> list[str]:
     ]
     args += [f"-XMP-dc:Subject={escape(k)}" for k in it.keywords]
     args += [f"-XMP-lr:HierarchicalSubject={escape(h)}" for h in it.hierarchical]
-    if it.event_label:
-        args.append(f"-XMP-iptcExt:Event={escape(it.event_label)}")
+    if it.events:  # one text field: the events' names together
+        args.append(f"-XMP-iptcExt:Event={escape(', '.join(label for _, label in it.events))}")
     args.append("-XMP-iptcExt:PersonInImage=")
     args += [f"-XMP-iptcExt:PersonInImage={escape(n)}" for n in it.people]
     text = description(it)
@@ -405,6 +401,24 @@ def _bake_rotation(src: Path, tmp: Path, it: ExportItem) -> tuple[bool, int | No
     return False, ORIENTATION_FROM_ROT[total]
 
 
+def write_copy(et: ExifTool, root: Path, it: ExportItem, tmp: Path, dest: Path, tz: str) -> bool:
+    """Write one embedded-metadata copy of an original to dest (through tmp). Returns whether the
+    rotation was baked into the pixels (otherwise the Orientation tag carries it)."""
+    baked, orient = _bake_rotation(root / it.rel_path, tmp, it)
+    args = tag_args(it, tz, dest.suffix.lower())
+    if orient is not None:
+        args.insert(0, f"-Orientation#={orient}")
+    args.append(f"-XMP-shoebox:RotationBaked={'True' if baked else 'False'}")
+    if baked:
+        args += region_args(it, it.rotation, _dims(it, it.rotation))
+    else:
+        raw = -ROT_FROM_ORIENTATION.get(it.exif_orientation, 0)
+        args += region_args(it, raw, _dims(it, raw))
+    et.write(tmp, ["-charset", "iptc=UTF8", *args])
+    os.replace(tmp, dest)
+    return baked
+
+
 def run_export(ctx: JobContext = NULL_CTX, sidecars: bool = True) -> dict:
     settings = get_settings()
     root = settings.photos_root
@@ -448,18 +462,7 @@ def run_export(ctx: JobContext = NULL_CTX, sidecars: bool = True) -> dict:
             dest.parent.mkdir(parents=True, exist_ok=True)
             tmp = dest.with_name(f".{dest.name}.tmp{dest.suffix}")
             try:
-                baked, orient = _bake_rotation(root / it.rel_path, tmp, it)
-                args = tag_args(it, settings.export_tz_offset, dest.suffix.lower())
-                if orient is not None:
-                    args.insert(0, f"-Orientation#={orient}")
-                args.append(f"-XMP-shoebox:RotationBaked={'True' if baked else 'False'}")
-                if baked:
-                    args += region_args(it, it.rotation, _dims(it, it.rotation))
-                else:
-                    raw = -ROT_FROM_ORIENTATION.get(it.exif_orientation, 0)
-                    args += region_args(it, raw, _dims(it, raw))
-                et.write(tmp, ["-charset", "iptc=UTF8", *args])
-                os.replace(tmp, dest)
+                baked = write_copy(et, root, it, tmp, dest, settings.export_tz_offset)
                 new_index[key] = {"path": name, "sig": sig}
                 if not baked and it.rotation:
                     not_baked.append(it.rel_path)

@@ -5,6 +5,7 @@ import { useRemembered } from "../src/hooks";
 import { usePeople, useTwins, type Pair } from "../src/peopleData";
 import { FaceZoom } from "../src/FaceZoom";
 import { FACE_ZOOM, useSwitch } from "./settings";
+import { primeKeyboard, type NameMode } from "./naming";
 
 /** The "Enable zoom" switch on a photo's Advanced tab. */
 export const useFaceZoomSetting = () => useSwitch(FACE_ZOOM);
@@ -16,7 +17,7 @@ export type ZoomPhoto = { src: string; aspect: number };
 export function useRefreshFaces() {
   const qc = useQueryClient();
   return () => {
-    for (const k of ["clusters", "people", "person", "personFaces", "photoFaces", "faceStats", "faceReview", "edits", "photos", "photo"])
+    for (const k of ["clusters", "people", "twinPairs", "person", "personFaces", "photoFaces", "faceStats", "faceReview", "edits", "photos", "photo"])
       qc.invalidateQueries({ queryKey: [k] });
   };
 }
@@ -120,8 +121,12 @@ export function NameField({ placeholder = "Who is this?", busy, onName, onPair, 
 }
 
 /** Every face in one photo, each with what you can do about it. `active` is highlighted on the photo. */
-export function FacesPanel({ faces, active, onActive, drawn, drawing, onDraw, photo }: {
+export function FacesPanel({ faces, numbers, active, onActive, drawn, drawing, onDraw, photo, onNameSheet }: {
   faces: Face[];
+  /** On a phone: a name box is a button that opens the naming sheet (naming.tsx) for that face. */
+  onNameSheet?: (faceId: number, mode: NameMode) => void;
+  /** Each face's number, shown on its card and on its box on the photo. */
+  numbers?: Map<number, number>;
   /** With "Enable zoom" on (Advanced tab), each naming box can zoom in on its face in this photo. */
   photo?: ZoomPhoto;
   active: number | null;
@@ -140,8 +145,8 @@ export function FacesPanel({ faces, active, onActive, drawn, drawing, onDraw, ph
     <div className="t-faces">
       {visible.length === 0 && <p className="t-muted">No faces found in this photo.</p>}
       {visible.map((f) => (
-        <FaceRow key={f.id} face={f} active={f.id === active} justDrawn={f.id === drawn} onActive={() => onActive(f.id === active ? null : f.id)}
-          zoomPhoto={zoomOn ? photo : undefined} />
+        <FaceRow key={f.id} face={f} n={numbers?.get(f.id)} active={f.id === active} justDrawn={f.id === drawn} onActive={() => onActive(f.id === active ? null : f.id)}
+          zoomPhoto={zoomOn ? photo : undefined} onNameSheet={onNameSheet} />
       ))}
       {onDraw && (
         <button className="t-btn t-btn--block" disabled={drawing} onClick={onDraw}>
@@ -159,33 +164,48 @@ export function FacesPanel({ faces, active, onActive, drawn, drawing, onDraw, ph
   );
 }
 
-function FaceRow({ face: f, active, justDrawn, onActive, zoomPhoto }: {
+function FaceRow({ face: f, n, active, justDrawn, onActive, zoomPhoto, onNameSheet }: {
   face: Face;
+  n?: number;
   active: boolean;
   justDrawn?: boolean;
   onActive: () => void;
   zoomPhoto?: ZoomPhoto;
+  onNameSheet?: (faceId: number, mode: NameMode) => void;
 }) {
   const { run, busy, error } = useFaceAction();
+  /** On a phone, what looks like a name box opens the naming sheet, keyboard up in the same tap. */
+  const sheetField = (label: string, mode: NameMode) => (
+    <button type="button" className="t-fieldbtn" disabled={busy} onClick={() => (primeKeyboard(), onNameSheet!(f.id, mode))}>
+      {label}
+    </button>
+  );
   const row = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (justDrawn) row.current?.scrollIntoView({ block: "nearest" });
   }, [justDrawn]);
+  // Picked on the photo (a tap on its box): its card comes into view, wherever it is in the list.
+  useEffect(() => {
+    if (active) row.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }, [active]);
+  const num = n !== undefined && <span className={`t-face-num t-face-num--${faceStatus(f)} t-face__num`} aria-hidden>{n}</span>;
   const { twinsOf } = useTwins();
   const [renaming, setRenaming] = useState(false);
   const [orOpen, setOrOpen] = useState(false); // "one of two people, not sure which" (twins)
   const guess = guessOf(f);
   const named = f.person_name && f.source !== "auto";
   const assign = (who: Parameters<typeof api.assignFaces>[1]) => run(() => api.assignFaces([f.id], who)).then(() => setRenaming(false));
-  // A face a person confirmed, of someone with no twin: settled, so it takes one short line. "Change"
-  // opens the rest (Not …, Rename, Or…, Ignore). Twins keep the full card: which one is often in doubt.
+  // A face a person confirmed as one person (a twin too, once someone said which): settled, so it
+  // takes one short line. "Change" opens the rest (Not …, "Ana or Ben", Rename, Or…, Ignore). A face
+  // that's "Ana or Ben", not known which, keeps the full card with its "It's Ana" / "It's Ben".
   const [open, setOpen] = useState(false);
-  const settled = !!named && !f.ignored && !f.alt_person_id && twinsOf(f.person_id).length === 0;
+  const settled = !!named && !f.ignored && !f.alt_person_id;
   if (settled && !open && !renaming)
     return (
       <div ref={row} className={`t-face t-face--compact t-face--${faceStatus(f)} ${active ? "is-active" : ""}`}>
-        <button className="t-face__crop" onClick={onActive} aria-label={`Show ${f.person_name} on the photo`}>
+        <button className="t-face__crop" onClick={onActive} aria-label={`Show ${f.person_name} on the photo${n ? ` (face ${n})` : ""}`}>
           <img src={faceUrl(f.id)} alt="" loading="lazy" />
+          {num}
         </button>
         <span className="t-face__name">{faceName(f)}</span>
         <button className="t-btn t-face__change" onClick={() => setOpen(true)} aria-expanded={false} aria-label={`Change ${f.person_name}`}>
@@ -195,8 +215,9 @@ function FaceRow({ face: f, active, justDrawn, onActive, zoomPhoto }: {
     );
   return (
     <div ref={row} className={`t-face ${f.ignored ? "is-ignored" : `t-face--${faceStatus(f)}`} ${active ? "is-active" : ""}`}>
-      <button className="t-face__crop" onClick={onActive} aria-label="Show on the photo">
+      <button className="t-face__crop" onClick={onActive} aria-label={`Show on the photo${n ? ` (face ${n})` : ""}`}>
         <img src={faceUrl(f.id)} alt="" loading="lazy" />
+        {num}
       </button>
       <div className="t-face__body">
         {f.ignored ? (
@@ -224,8 +245,9 @@ function FaceRow({ face: f, active, justDrawn, onActive, zoomPhoto }: {
                   </button>
                 ))}
             </div>
-            <NameField placeholder="Or someone else…" busy={busy} onName={(name) => assign({ name })} onPair={assign}
-              rememberAs={`t-face-or:${f.id}`} />
+            {onNameSheet ? sheetField("Or someone else…", { kind: "name" })
+              : <NameField placeholder="Or someone else…" busy={busy} onName={(name) => assign({ name })} onPair={assign}
+                  rememberAs={`t-face-or:${f.id}`} />}
           </>
         ) : named && !renaming ? (
           <>
@@ -255,11 +277,14 @@ function FaceRow({ face: f, active, justDrawn, onActive, zoomPhoto }: {
                   </button>
                 </>
               )}
-              <button className="t-btn" onClick={() => setRenaming(true)}>
+              <button className="t-btn" onClick={() => (onNameSheet ? (primeKeyboard(), onNameSheet(f.id, { kind: "name" })) : setRenaming(true))}>
                 Rename
               </button>
               {!f.alt_person_id && (
-                <button className="t-btn" onClick={() => setOrOpen((o) => !o)} title="One of two people, not sure which (twins)">
+                <button className="t-btn" title="One of two people, not sure which (twins)"
+                  onClick={() => (onNameSheet && f.person_id
+                    ? (primeKeyboard(), onNameSheet(f.id, { kind: "or", personId: f.person_id, personName: f.person_name ?? "" }))
+                    : setOrOpen((o) => !o))}>
                   Or…
                 </button>
               )}
@@ -278,6 +303,8 @@ function FaceRow({ face: f, active, justDrawn, onActive, zoomPhoto }: {
               />
             )}
           </>
+        ) : onNameSheet ? (
+          sheetField("Who is this?", { kind: "name" })
         ) : (
           <NameField
             busy={busy}

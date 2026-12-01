@@ -268,6 +268,25 @@ def test_a_set_of_months_is_saved_backed_up_and_exported(album_tree, env):
         assert c.get(f"/api/photos/{a}").json()["trusted"]["months"] is None
 
 
+def test_locations_are_offered_most_recently_used_first(album_tree, env):
+    from conftest import api_client
+
+    run_ingest()
+    with api_client() as c:
+        a, b, c3 = [p["id"] for p in c.get("/api/photos").json()["items"][:3]]
+        set_ = lambda ids, loc: c.patch("/api/photos", json={"ids": ids, "location": loc})  # noqa: E731
+        set_([a, b], "Cape Cod")          # used most
+        set_([c3], "Grandma's farm")      # used last
+        assert c.get("/api/locations").json() == ["Grandma's farm", "Cape Cod"]
+        set_([b], "Cape Cod")             # no change on b: doesn't count as a use
+        assert c.get("/api/locations").json() == ["Grandma's farm", "Cape Cod"]
+        set_([c3], "Cape Cod")            # picked again: first; the farm is on no photo now
+        assert c.get("/api/locations").json() == ["Cape Cod"]
+        set_([a], "Grandma's farm")
+        c.post("/api/undo", json={})      # an undone use doesn't count
+        assert c.get("/api/locations").json() == ["Cape Cod"]
+
+
 def test_keep_both_exports_every_photo_in_the_duplicate_group(album_tree, env):
     make_image(album_tree / "Album 1990s" / "rescan.jpg", 2, size=(640, 480), quality=60)  # a rescan of IMG_0002
     run_ingest()

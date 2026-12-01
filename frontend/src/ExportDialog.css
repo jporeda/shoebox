@@ -1,0 +1,41 @@
+.xdialog-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: rgb(0 0 0 / 0.35);
+  display: grid;
+  place-items: center;
+}
+
+.xdialog {
+  background: var(--panel, #fff);
+  color: inherit;
+  border-radius: 12px;
+  padding: 22px 24px;
+  width: min(460px, calc(100vw - 32px));
+  max-height: calc(100vh - 48px);
+  overflow: auto;
+  box-shadow: 0 12px 40px rgb(0 0 0 / 0.25);
+}
+
+.xdialog h2 {
+  margin: 0 0 6px;
+  font-size: 1.15rem;
+}
+
+.xdialog progress {
+  width: 100%;
+  margin: 8px 0 4px;
+}
+
+.xdialog ul {
+  padding-left: 18px;
+  font-size: 0.9rem;
+}
+
+.xdialog__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 14px;
+}

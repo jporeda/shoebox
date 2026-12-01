@@ -3,17 +3,19 @@
 from __future__ import annotations
 
 import os
+from collections import Counter
 from datetime import datetime
 from pathlib import PurePosixPath
 from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import FileResponse
+from starlette.background import BackgroundTask
 from pydantic import BaseModel, Field
 from sqlalchemy import case, func
 from sqlmodel import Session, col, select
 
-from . import editlog, jobs, services
+from . import editlog, jobs, places, services
 from .backs import loose_open, paired_open
 from .config import get_settings
 from .dates import DateParseError, format_partial, parse_partial_date
@@ -57,7 +59,8 @@ class PhotoSummary(BaseModel):
     status: Status
     date_source: Optional[str]
     confidence: Optional[float]
-    event_instance_id: Optional[int]
+    # The photo's events (EventInstance ids), and their labels joined for showing: "Christmas 1985 · Party".
+    event_ids: list[int]
     event_label: Optional[str]
     dup_group_id: Optional[int]
     is_dup_keeper: bool
@@ -116,6 +119,11 @@ class PhotoDetail(PhotoSummary):
 class PhotoPage(BaseModel):
     total: int
     items: list[PhotoSummary]
+    # Where `items` starts in the whole list (the page asked for with `around` is found here).
+    offset: int = 0
+    # One page of a longer list: how many photos the whole list has in each group on this page
+    # (album id, or year / "none" by date), for the headings' counts.
+    groups: dict[str, int] = {}
 
 
 class BulkUpdate(BaseModel):
@@ -126,7 +134,9 @@ class BulkUpdate(BaseModel):
     clear_date: bool = False
     event_kind_id: Optional[int] = None
     event_label: Optional[str] = None
+    # Adds that event (photos can have several); remove_event_ids takes some off, clear_event all.
     event_instance_id: Optional[int] = None
+    remove_event_ids: Optional[list[int]] = None
     clear_event: bool = False
     caption: Optional[str] = None
     # Place: omit to leave a field alone, "" to clear it.
@@ -268,6 +278,12 @@ class Stats(BaseModel):
 # --- helpers ---------------------------------------------------------------------
 
 
+def _has_event(ids):
+    """Photos with any of these events (event_ids is a JSON list)."""
+    each = func.json_each(Photo.event_ids).table_valued("value")
+    return select(each.c.value).where(each.c.value.in_(list(ids))).exists()
+
+
 def _status(p: Photo) -> Status:
     if p.t_year is not None:
         return "reviewed"
@@ -303,8 +319,8 @@ def summarize(p: Photo, labels: dict[int, str]) -> PhotoSummary:
         status=_status(p),
         date_source=source,
         confidence=p.i_confidence if p.t_year is None else None,
-        event_instance_id=p.event_instance_id,
-        event_label=labels.get(p.event_instance_id) if p.event_instance_id else None,
+        event_ids=list(p.event_ids or []),
+        event_label=" · ".join(labels[e] for e in (p.event_ids or []) if e in labels) or None,
         dup_group_id=p.dup_group_id,
         is_dup_keeper=p.is_dup_keeper,
         width=p.width,
@@ -358,10 +374,7 @@ def _detail(s: Session, p: Photo) -> PhotoDetail:
         nearby_dates=_nearby_dates(s, p),
         back_rel_path=p.back_rel_path,
         caption=p.caption,
-        country=p.country,
-        state=p.state,
-        city=p.city,
-        location=p.location,
+        **places.place_of(p, places.names(s)),
         scan_datetime=p.scan_datetime,
         trusted=TrustedDate(year=p.t_year, month=p.t_month, day=p.t_day, precision=p.t_precision or "year",
                             min=p.t_min, max=p.t_max, months=p.t_months) if p.t_year is not None else None,
@@ -424,10 +437,12 @@ def list_photos(
     years: Optional[str] = Query(None, description="comma-separated years (entered, else estimated); any of them"),
     people: Optional[str] = Query(None, description="comma-separated person ids"),
     people_mode: Literal["all", "any"] = "all",
+    pair: Optional[str] = Query(None, description='two person ids, "A,B": photos with an "A or B" face (twins)'),
     events: Optional[str] = Query(None, description="comma-separated event instance ids; any of them"),
     order: Literal["album", "chrono", "confidence"] = "album",
     offset: int = 0,
-    limit: int = Query(20000, le=50000),
+    limit: int = Query(20000, ge=1, le=50000),
+    around: Optional[int] = Query(None, description="the page (of `limit`) that holds this photo, instead of `offset`"),
     s: Session = Depends(get_session),
 ):
     q = select(Photo).join(Album).where(Photo.missing == False)  # noqa: E712
@@ -442,7 +457,7 @@ def list_photos(
     if duplicates:
         q = q.where(Photo.dup_group_id != None)  # noqa: E711
     if event_instance_id is not None:
-        q = q.where(Photo.event_instance_id == event_instance_id)
+        q = q.where(_has_event([event_instance_id]))
     if ids is not None:
         q = q.where(Photo.id.in_(_id_list(ids, "ids")))
     # Multi-select filters: any of the values within one, all of the filters together.
@@ -451,22 +466,31 @@ def list_photos(
     if years:
         q = q.where(func.coalesce(Photo.t_year, Photo.i_year).in_(_id_list(years, "years")))
     if events:
-        q = q.where(Photo.event_instance_id.in_(_id_list(events, "events")))
-    if people:
+        q = q.where(_has_event(_id_list(events, "events")))
+    if people or person_id is not None or pair:
         from .models import Face
+        from .people import faces_of, pair_faces
 
-        chosen = _id_list(people, "people")
         named = select(Face.photo_id).where(Face.ignored == False)  # noqa: E712
-        # A "one of two" face (twins) counts for either person.
+    # Whose faces count is people.faces_of: a "one of two" face counts for either person, except
+    # for twins, whose own photos are the ones confirmed as them (the pair has its own, below).
+    if people:
+        chosen = sorted(_id_list(people, "people"))
         if people_mode == "any":
-            q = q.where(Photo.id.in_(named.where(Face.person_id.in_(chosen) | Face.alt_person_id.in_(chosen))))
+            any_of = faces_of(s, chosen[0])
+            for pid in chosen[1:]:
+                any_of = any_of | faces_of(s, pid)
+            q = q.where(Photo.id.in_(named.where(any_of)))
         else:
             for pid in chosen:  # every one of them is in the photo
-                q = q.where(Photo.id.in_(named.where((Face.person_id == pid) | (Face.alt_person_id == pid))))
+                q = q.where(Photo.id.in_(named.where(faces_of(s, pid))))
     if person_id is not None:
-        from .models import Face
-
-        q = q.where(Photo.id.in_(select(Face.photo_id).where((Face.person_id == person_id) | (Face.alt_person_id == person_id))))
+        q = q.where(Photo.id.in_(named.where(faces_of(s, person_id))))
+    if pair:
+        two = sorted(_id_list(pair, "pair"))
+        if len(two) != 2:
+            raise HTTPException(422, "pair is two person ids")
+        q = q.where(Photo.id.in_(named.where(pair_faces(*two))))
     total = s.exec(select(func.count()).select_from(q.subquery())).one()
     if order == "chrono":
         eff = func.coalesce(Photo.t_year, Photo.i_year)
@@ -481,9 +505,26 @@ def list_photos(
         q = q.order_by(Photo.dup_group_id, Photo.id)
     else:
         q = q.order_by(Album.sort_order, Photo.album_index)
+    if around is not None:
+        order_ids = s.exec(q.with_only_columns(Photo.id)).all()
+        offset = (order_ids.index(around) // limit) * limit if around in order_ids else 0
     rows = s.exec(q.offset(offset).limit(limit)).all()
     labels = _labels(s)
-    return PhotoPage(total=total, items=[summarize(p, labels) for p in rows])
+    groups: dict[str, int] = {}
+    if rows and (offset > 0 or len(rows) < total) and order in ("album", "chrono") and not duplicates:
+        # Count each group on this page across the whole (filtered) list.
+        filtered = q.order_by(None).subquery()
+        if order == "chrono":
+            year = func.coalesce(filtered.c.t_year, filtered.c.i_year)
+            for y, n in s.exec(select(year, func.count()).group_by(year)).all():
+                groups["none" if y is None else str(y)] = n
+            want = {str(p.t_year if p.t_year is not None else p.i_year) if (p.t_year, p.i_year) != (None, None) else "none" for p in rows}
+        else:
+            for a, n in s.exec(select(filtered.c.album_id, func.count()).group_by(filtered.c.album_id)).all():
+                groups[str(a)] = n
+            want = {str(p.album_id) for p in rows}
+        groups = {k: v for k, v in groups.items() if k in want}
+    return PhotoPage(total=total, offset=offset, groups=groups, items=[summarize(p, labels) for p in rows])
 
 
 def _id_list(text: str, name: str) -> set[int]:
@@ -571,6 +612,32 @@ def photo_years(s: Session = Depends(get_session)):
     return [YearCount(year=y, count=n) for y, n in rows]
 
 
+@router.get("/recent-years", response_model=list[int])
+def recent_years(limit: int = Query(20, le=200), s: Session = Depends(get_session)):
+    """Years set as an exact date (a year, a month of it, or a day), the most recently set first, from
+    the edit log (undone edits don't count): the Exact box's recent years and year list. Ranges,
+    decades and sets of months aren't exact, so they're left out."""
+    rows = s.exec(
+        select(Edit.batch_id, Edit.entity_id, Edit.field, Edit.new, EditBatch.ts)
+        .join(EditBatch, EditBatch.id == Edit.batch_id)
+        .where(Edit.entity == "photo", Edit.field.in_(("t_year", "t_precision", "t_months", "t_min", "t_max")),
+               EditBatch.undone == False)  # noqa: E712
+    ).all()
+    sets: dict[tuple[str, int], dict] = {}
+    for batch, photo, field, value, ts in rows:
+        sets.setdefault((batch, photo), {"ts": ts})[field] = value
+    out: list[int] = []
+    for d in sorted(sets.values(), key=lambda d: d["ts"], reverse=True):
+        year = d.get("t_year")
+        # Only what changed is logged: one year to another keeps the precision, but moves min and max.
+        exact = d.get("t_precision") in ("day", "month", "year") if "t_precision" in d else d.get("t_min") == d.get("t_max") == year
+        if isinstance(year, int) and exact and not d.get("t_months") and year not in out:
+            out.append(year)
+            if len(out) == limit:
+                break
+    return out
+
+
 @router.get("/photos/{photo_id}", response_model=PhotoDetail)
 def get_photo(photo_id: int, s: Session = Depends(get_session)):
     p = s.get(Photo, photo_id)
@@ -590,7 +657,7 @@ def update_photos(body: BulkUpdate, s: Session = Depends(get_session)):
     s.commit()
     if body.rotate_by:
         jobs.enqueue("faces")
-    if body.date or body.clear_date or body.event_kind_id or body.event_instance_id or body.clear_event:
+    if body.date or body.clear_date or body.event_kind_id or body.event_instance_id or body.remove_event_ids or body.clear_event:
         jobs.enqueue("estimate")  # new anchors re-date the neighbours
     affected = set(body.ids)
     for p in s.exec(select(Photo).where(col(Photo.id).in_(body.ids))).all():
@@ -815,13 +882,93 @@ def recent_edits(limit: int = 30, shared: bool = False, s: Session = Depends(get
 
 @router.get("/locations", response_model=list[str])
 def locations(s: Session = Depends(get_session)):
-    """Every location (general area) already used, most used first: suggestions for typing, so the
-    same area is always the same keyword."""
+    """Every location (general area) on a photo now, the most recently set first (by anyone, from
+    the edit log; undone edits don't count), then the most used: the Location dropdown's order,
+    so the same area is always the same keyword."""
     n = func.count().label("n")
-    rows = s.exec(
-        select(Photo.location, n).where(Photo.location != None).group_by(Photo.location).order_by(n.desc(), Photo.location)  # noqa: E711
-    ).all()
-    return [loc for loc, _ in rows]
+    ids = dict(s.exec(select(Photo.location_id, n).where(Photo.location_id != None).group_by(Photo.location_id)).all())  # noqa: E711
+    name = places.names(s)
+    used = {name[i]: c for i, c in ids.items()}
+    last: dict[str, datetime] = {}
+    for value, ts in s.exec(
+        select(Edit.new, EditBatch.ts).join(EditBatch, EditBatch.id == Edit.batch_id)
+        .where(Edit.entity == "photo", Edit.field == "location_id", EditBatch.undone == False)  # noqa: E712
+    ).all():
+        loc = name.get(value) if isinstance(value, int) else None
+        if loc in used and (loc not in last or ts > last[loc]):
+            last[loc] = ts
+    by_name = sorted(used, key=str.lower)
+    # Newest first, then most used; ties stay A–Z (a reversed sort keeps equal items in order).
+    return sorted(by_name, key=lambda loc: (last[loc].timestamp() if loc in last else float("-inf"), used[loc]), reverse=True)
+
+
+class PlaceNameOut(BaseModel):
+    id: int
+    kind: Literal["location", "country", "state", "city"]
+    name: str
+    photos: int  # photos with it now (0: only in the Undo history; it can be removed)
+
+
+class PlaceNameIn(BaseModel):
+    name: str
+    # Renaming onto another name of the same kind (any capitals): move its photos there and drop
+    # this one. Without it, such a rename is refused (409) and says which name it would join.
+    merge: bool = False
+
+
+class PlaceNameResult(BaseModel):
+    batch_id: Optional[str]
+    name: PlaceNameOut  # the name the photos have now (after a merge, the one they joined)
+
+
+def _place_name_out(s: Session, row) -> PlaceNameOut:
+    return PlaceNameOut(id=row.id, kind=row.kind, name=row.name, photos=places.photo_count(s, row))
+
+
+@router.get("/place-names", response_model=list[PlaceNameOut])
+def place_names(kind: Optional[Literal["location", "country", "state", "city"]] = None, s: Session = Depends(get_session)):
+    """Every location, country, state and city name, A–Z, with how many photos have it: the
+    desktop's Places page, for fixing typos and capitals once for every photo."""
+    from .models import PlaceName
+
+    q = select(PlaceName)
+    if kind:
+        q = q.where(PlaceName.kind == kind)
+    rows = sorted(s.exec(q).all(), key=lambda r: (places.KINDS.index(r.kind), r.key))
+    return [_place_name_out(s, r) for r in rows]
+
+
+@router.patch("/place-names/{name_id}", response_model=PlaceNameResult)
+def rename_place_name(name_id: int, body: PlaceNameIn, s: Session = Depends(get_session)):
+    """Rename a name on every photo with it (one undoable edit), or merge it into another."""
+    from .models import PlaceName
+
+    row = s.get(PlaceName, name_id)
+    if row is None:
+        raise HTTPException(404, "name not found")
+    try:
+        batch, other = places.rename(s, row, body.name, merge=body.merge)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+    if other is not None and batch is None:
+        raise HTTPException(409, {"merge_into": _place_name_out(s, other).model_dump()})
+    s.commit()
+    return PlaceNameResult(batch_id=batch, name=_place_name_out(s, other or row))
+
+
+@router.delete("/place-names/{name_id}")
+def delete_place_name(name_id: int, s: Session = Depends(get_session)):
+    """Remove a name no photo has any more (undoable)."""
+    from .models import PlaceName
+
+    row = s.get(PlaceName, name_id)
+    if row is None:
+        raise HTTPException(404, "name not found")
+    if places.photo_count(s, row):
+        raise HTTPException(409, "photos still have this name: rename it, or merge it into another")
+    batch = editlog.record(s, [(row, editlog.DELETED, True)], f"remove {row.kind} {row.name!r}")
+    s.commit()
+    return {"batch_id": batch}
 
 
 class PlaceOut(BaseModel):
@@ -832,14 +979,15 @@ class PlaceOut(BaseModel):
 
 
 @router.get("/places", response_model=list[PlaceOut])
-def places(s: Session = Depends(get_session)):
+def list_places(s: Session = Depends(get_session)):
     """Every place already used (country, state, city), most used first: suggestions for typing."""
     rows = s.exec(
-        select(Photo.country, Photo.state, Photo.city, func.count())
-        .where((Photo.country != None) | (Photo.state != None) | (Photo.city != None))  # noqa: E711
-        .group_by(Photo.country, Photo.state, Photo.city)
+        select(Photo.country_id, Photo.state_id, Photo.city_id, func.count())
+        .where((Photo.country_id != None) | (Photo.state_id != None) | (Photo.city_id != None))  # noqa: E711
+        .group_by(Photo.country_id, Photo.state_id, Photo.city_id)
     ).all()
-    return sorted((PlaceOut(country=c, state=st, city=ci, count=n) for c, st, ci, n in rows),
+    name = places.names(s)
+    return sorted((PlaceOut(country=name.get(c), state=name.get(st), city=name.get(ci), count=n) for c, st, ci, n in rows),
                   key=lambda p: (-p.count, p.country or "", p.state or "", p.city or ""))
 
 
@@ -863,9 +1011,7 @@ def add_event_kind(body: EventKindIn, s: Session = Depends(get_session)):
 
 @router.get("/event-instances", response_model=list[EventInstanceOut])
 def event_instances(kind_id: Optional[int] = None, s: Session = Depends(get_session)):
-    counts = dict(
-        s.exec(select(Photo.event_instance_id, func.count()).group_by(Photo.event_instance_id)).all()
-    )
+    counts: Counter[int] = Counter(e for ids in s.exec(select(Photo.event_ids)).all() for e in (ids or []))
     q = select(EventInstance).order_by(EventInstance.year, EventInstance.label)
     if kind_id is not None:
         q = q.where(EventInstance.kind_id == kind_id)
@@ -932,3 +1078,57 @@ def stats(s: Session = Depends(get_session)):
         ).one(),
         albums=s.exec(select(func.count()).select_from(Album).where(Album.missing == False)).one(),  # noqa: E712
     )
+
+
+class ExportSelectionIn(BaseModel):
+    photo_ids: list[int] = Field(min_length=1, max_length=50000)
+
+
+class ExportCopyOut(BaseModel):
+    photo_id: int
+    path: str  # folder and file name for the copy, e.g. "1985/1985-06-01_0000_Album_IMG_1.jpg"
+
+
+class ExportSkipOut(BaseModel):
+    photo_id: int
+    reason: str
+
+
+class ExportSelectionOut(BaseModel):
+    token: str
+    files: list[ExportCopyOut]
+    skipped: list[ExportSkipOut]
+
+
+@router.post("/export/selections", response_model=ExportSelectionOut)
+def start_export_selection(body: ExportSelectionIn):
+    from . import export_selection
+
+    started = export_selection.start(body.photo_ids)
+    return ExportSelectionOut(
+        token=started.token,
+        files=[ExportCopyOut(**f) for f in started.files],
+        skipped=[ExportSkipOut(**k) for k in started.skipped],
+    )
+
+
+@router.get("/export/selections/{token}/photos/{photo_id}")
+def export_selection_copy(token: str, photo_id: int):
+    from . import export_selection
+
+    try:
+        path = export_selection.copy(token, photo_id)
+    except export_selection.SelectionGone as exc:
+        raise HTTPException(404, "this export has expired or was not found; start it again") from exc
+    return FileResponse(path, filename=path.name, background=BackgroundTask(export_selection.discard, path))
+
+
+@router.get("/export/selections/{token}/zip")
+def export_selection_zip(token: str):
+    from . import export_selection
+
+    try:
+        path = export_selection.zip_all(token)
+    except export_selection.SelectionGone as exc:
+        raise HTTPException(404, "this export has expired or was not found; start it again") from exc
+    return FileResponse(path, filename="shoebox-export.zip", background=BackgroundTask(export_selection.discard, path))

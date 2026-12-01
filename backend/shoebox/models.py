@@ -27,6 +27,17 @@ class Album(SQLModel, table=True):
     missing: bool = False
 
 
+class PlaceName(SQLModel, table=True):
+    """A place name photos point at: a location (general area), country, state or city. One row per
+    name and kind, whatever its capitals or spacing, so renaming one corrects every photo with it."""
+
+    __table_args__ = (UniqueConstraint("kind", "key"),)
+    id: Optional[int] = Field(default=None, primary_key=True)
+    kind: str = Field(index=True)  # location | country | state | city
+    name: str  # as shown and exported: "Cape Cod"
+    key: str  # how it's matched: "cape cod" (places.key_of)
+
+
 class Photo(SQLModel, table=True):
     id: Optional[int] = Field(default=None, primary_key=True)
     sha256: str = Field(index=True, unique=True)
@@ -90,14 +101,16 @@ class Photo(SQLModel, table=True):
     i_source: Optional[str] = None  # human-readable evidence for the estimate
     i_run_id: Optional[str] = None
 
-    event_instance_id: Optional[int] = Field(default=None, foreign_key="eventinstance.id", index=True)
+    # Events (EventInstance ids), as many as apply: Christmas and Grandpa's birthday.
+    event_ids: list[int] = Field(default_factory=list, sa_column=Column(JSON))
     caption: Optional[str] = None
-    # Where the photo was taken, as plain text (no coordinates), exported as IPTC location fields.
-    country: Optional[str] = None
-    state: Optional[str] = None
-    city: Optional[str] = None
-    # A general area ("Cape Cod", "Grandma's farm") rather than a town: exported as a keyword.
-    location: Optional[str] = None
+    # Where the photo was taken, as names kept in PlaceName (so a typo or capitalisation is fixed once
+    # for every photo): country / state / city are exported as IPTC location fields, location (a
+    # general area, "Cape Cod", "Grandma's farm") as a keyword. The names: places.place_of.
+    country_id: Optional[int] = Field(default=None, foreign_key="placename.id", index=True)
+    state_id: Optional[int] = Field(default=None, foreign_key="placename.id", index=True)
+    city_id: Optional[int] = Field(default=None, foreign_key="placename.id", index=True)
+    location_id: Optional[int] = Field(default=None, foreign_key="placename.id", index=True)
 
     missing: bool = False
     fixity_checked_at: Optional[datetime] = None
@@ -147,8 +160,24 @@ class Person(SQLModel, table=True):
     id: Optional[int] = Field(default=None, primary_key=True)
     name: str = Field(index=True, unique=True)
     birth_year: Optional[int] = None
+    # The rest of their birthday, if known (with or without the year).
+    birth_month: Optional[int] = None
+    birth_day: Optional[int] = None
+    # Last name at birth, when it's not the one in `name` ("Jones" for Mary Smith, née Jones).
+    maiden_name: Optional[str] = None
     notes: Optional[str] = None
     kind: str = Field(default="person", sa_column_kwargs={"server_default": "person"})  # "person" or "pet"
+
+
+class Relationship(SQLModel, table=True):
+    """A family fact someone stated (family.py works out the rest): kind "parent" (a is b's parent),
+    or "spouse", "sibling" (full) or "half_sibling", with a the lower id."""
+
+    __table_args__ = (UniqueConstraint("kind", "a_id", "b_id"),)
+    id: Optional[int] = Field(default=None, primary_key=True)
+    kind: str
+    a_id: int = Field(foreign_key="person.id", index=True)
+    b_id: int = Field(foreign_key="person.id", index=True)
 
 
 class Face(SQLModel, table=True):

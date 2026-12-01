@@ -156,7 +156,7 @@ export function DateEventEditor({
         )}
         <label className="field">
           <span className="field__label">
-            Event {currentEvent && initialKindId == null ? <em className="muted">now {currentEvent}</em> : null}
+            Add event {currentEvent && initialKindId == null ? <em className="muted">now {currentEvent}</em> : null}
           </span>
           <div className="field__inline">
             <select value={kindId} onChange={(e) => (setKindId(e.target.value), setLabel(""))}>
@@ -193,7 +193,7 @@ export function DateEventEditor({
           Clear date
         </button>
         <button className="btn btn--ghost" onClick={() => run({ ids, clear_event: true })} disabled={update.isPending}>
-          Clear event
+          Clear events
         </button>
         {showRotate && (
           <>

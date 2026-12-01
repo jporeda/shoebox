@@ -6,6 +6,7 @@ export type Route =
   | { view: "photo"; id: number; list: ListParams }
   | { view: "jobs" }
   | { view: "settings" }
+  | { view: "places" }
   | { view: "people"; tab: "name" | "check" | "people" }
   | { view: "person"; id: number }
   | { view: "backs"; kind: "loose" | "paired"; album_id?: number; undated: boolean };
@@ -30,6 +31,7 @@ export function parseHash(hash: string): Route {
   if (m) return { view: "photo", id: Number(m[1]), list };
   if (path.startsWith("/jobs")) return { view: "jobs" };
   if (path.startsWith("/settings")) return { view: "settings" };
+  if (path.startsWith("/places")) return { view: "places" };
   const pm = path.match(/^\/people\/(\d+)/);
   if (pm) return { view: "person", id: Number(pm[1]) };
   if (path.startsWith("/people")) {
