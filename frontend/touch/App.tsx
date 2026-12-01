@@ -4,13 +4,18 @@ import { api } from "../src/api";
 import { useJobStates, useJobWatcher, useStats } from "../src/hooks";
 import { usePeople, useTwinPairs } from "../src/peopleData";
 import { closePhoto, go, LAST_PHOTO_EVENT, useTouchRoute, viewerList, type Screen } from "./route";
-import { Photos } from "./screens/Photos";
+import { Photos, useShownPhotos } from "./screens/Photos";
+import { ExportSheet } from "./exportSheet";
+import { PAGE_SIZE } from "../src/hooks";
 import { Viewer } from "./screens/Viewer";
 import { DateQueue } from "./screens/DateQueue";
 import { PeopleScreen } from "./screens/People";
 import { PersonScreen, TwinsScreen } from "./screens/Person";
 import { CheckScreen } from "./screens/Check";
-import { CantReach, Menu, UndoToast, Welcome } from "./ui";
+import { CantReach, Menu, plural, Sheet, UndoToast, Welcome } from "./ui";
+
+/** Show all loads more than this many photos at once only after a warning. */
+const SHOW_ALL_WARN = 100;
 import { flushWaiting, PENDING_CHANGED, waitingCount, WRITE_FAILED } from "./pending";
 import { Icon, useNewGrid, type IconName } from "../src/GridNew";
 
@@ -76,6 +81,29 @@ export function App() {
   const twinPairs = useTwinPairs();
   const [menu, setMenu] = useState(false);
   useEffect(() => setMenu(false), [base]);
+
+  // Photos tab: Show all (every photo the filter matches, no pages) lasts until the filter changes.
+  const listKey = screen.view === "photos" ? JSON.stringify(screen.list) : null;
+  const [allFor, setAllFor] = useState<string | null>(null);
+  useEffect(() => {
+    if (listKey !== null && allFor !== null && allFor !== listKey) setAllFor(null);
+  }, [listKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  const showingAll = listKey !== null && allFor === listKey;
+  const photosPage = screen.view === "photos" && !showingAll ? screen.page : undefined;
+  // What the Photos tab shows (the same query as the grid, so no second fetch): Export takes exactly that.
+  const shown = useShownPhotos(screen.view === "photos" ? screen.list : {}, photosPage, screen.view === "photos");
+  const shownTotal = shown.data?.total ?? 0;
+  const shownIds = (shown.data?.items ?? []).map((p) => p.id);
+  const [askAll, setAskAll] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const toggleAll = () => {
+    if (showingAll) setAllFor(null);
+    else if (shownTotal > SHOW_ALL_WARN) setAskAll(true);
+    else setAllFor(listKey);
+  };
+  const exportWhat = showingAll
+    ? `all ${plural(shownIds.length, "photo")}`
+    : shownTotal > PAGE_SIZE ? `this page (${plural(shownIds.length, "photo")})` : plural(shownIds.length, "photo");
   const main = useRef<HTMLElement>(null);
   // When a photo closes, by any way out (in-app Back, swipe down, the phone's or browser's Back), the
   // screen underneath brings the last photo viewed into view.
@@ -112,13 +140,28 @@ export function App() {
         {title && (
           <header className="t-top">
             <span className="t-top__title">{title}</span>
+            {screen.view === "photos" && (
+              <span className="t-top__actions">
+                <button className="t-btn t-btn--plain t-top__action" onClick={() => setExporting(true)} disabled={!shownIds.length}>
+                  Export
+                </button>
+                <button
+                  className="t-btn t-btn--plain t-top__action"
+                  onClick={toggleAll}
+                  aria-pressed={showingAll}
+                  disabled={!showingAll && shownTotal <= PAGE_SIZE}
+                >
+                  {showingAll ? "Pages" : "Show all"}
+                </button>
+              </span>
+            )}
             <button className="t-btn t-btn--plain t-top__menu" aria-label="Menu" onClick={() => setMenu(true)}>
               {look.on ? <Icon name="more" size={26} stroke={2.4} /> : "⋯"}
             </button>
           </header>
         )}
         <main className="t-main" ref={main} onScroll={(e) => scrollMemory.set(base, e.currentTarget.scrollTop)}>
-          {screen.view === "photos" && <Photos list={screen.list} page={screen.page} />}
+          {screen.view === "photos" && <Photos list={screen.list} page={photosPage} />}
           {screen.view === "person" && <PersonScreen id={screen.id} />}
           {screen.view === "twins" && <TwinsScreen a={screen.a} b={screen.b} />}
           {screen.view === "date" && <DateQueue q={screen.q} />}
@@ -160,6 +203,18 @@ export function App() {
       {!unreachable && <Welcome onStart={() => go("#/date")} />}
       <UndoToast />
       <Menu open={menu} onClose={() => setMenu(false)} />
+      <ExportSheet open={exporting} onClose={() => setExporting(false)} photoIds={shownIds} what={exportWhat} />
+      <Sheet open={askAll} onClose={() => setAskAll(false)} title="Show all photos?">
+        <p>
+          That's {plural(shownTotal, "photo")} on one screen. Loading them all at once can be slow, especially on a phone or iPad.
+        </p>
+        <button className="t-btn t-btn--primary t-btn--big" onClick={() => (setAllFor(listKey), setAskAll(false))}>
+          Show all {shownTotal}
+        </button>
+        <button className="t-btn t-btn--block" onClick={() => setAskAll(false)}>
+          Keep pages of {PAGE_SIZE}
+        </button>
+      </Sheet>
     </div>
   );
 }

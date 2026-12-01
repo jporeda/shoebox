@@ -60,6 +60,11 @@ a { color: var(--accent); }
 }
 .t-top__title { font-weight: 700; font-size: 20px; flex: 1; }
 .t-top__menu { font-size: 24px; min-width: var(--tap); }
+/* Photos tab: Export and Show all, left of the ⋯ button. */
+.t-top__actions { display: flex; align-items: center; gap: 2px; }
+.t-top__action { min-height: var(--tap); padding: 0 10px; font-size: 17px; white-space: nowrap; }
+.t-top__action:disabled { color: var(--muted); }
+.t-progress { width: 100%; height: 10px; margin: 6px 0 2px; }
 .t-main { flex: 1; min-height: 0; overflow: auto; -webkit-overflow-scrolling: touch; }
 .t-tabs {
   display: flex; border-top: 1px solid var(--border); background: var(--panel);

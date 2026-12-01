@@ -1091,6 +1091,7 @@ class ExportCopyOut(BaseModel):
 
 class ExportSkipOut(BaseModel):
     photo_id: int
+    name: str = ""  # the original's file name, "" when the photo is gone
     reason: str
 
 

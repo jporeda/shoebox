@@ -18,7 +18,9 @@ import threading
 import time
 import zipfile
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+
+from sqlmodel import select
 
 from .backup import run_fixity
 from .config import CURRENT_COLLECTION, get_settings
@@ -26,11 +28,14 @@ from .db import session_scope
 from .exif import ExifTool
 from .export import ExportItem, build_plan, write_copy
 from .jobs_ctx import NULL_CTX
+from .models import Photo
 
 log = logging.getLogger(__name__)
 
 SELECTION_TTL = 3600.0  # seconds a selection's token stays usable
-NOT_EXPORTABLE = "not in the library, or a duplicate that isn't kept"
+NOT_FOUND = "no longer in the library"
+DUPLICATE = "a duplicate: the copy kept from its group is exported instead"
+CHANGED = "the original file has changed since it was added, so it isn't copied"
 
 
 class SelectionGone(LookupError):
@@ -52,7 +57,7 @@ _selections: dict[str, _Selection] = {}
 class Started:
     token: str
     files: list[dict]  # {"photo_id", "path"}: the folder path (year/ or undated/) and file name for each copy
-    skipped: list[dict]  # {"photo_id", "reason"}
+    skipped: list[dict]  # {"photo_id", "name" (the file's name, "" if unknown), "reason"}
 
 
 def start(photo_ids: list[int]) -> Started:
@@ -60,14 +65,24 @@ def start(photo_ids: list[int]) -> Started:
     wanted = list(dict.fromkeys(photo_ids))
     with session_scope() as s:
         plan = {it.photo_id: it for it in build_plan(s)}
-    skipped = [{"photo_id": i, "reason": NOT_EXPORTABLE} for i in wanted if i not in plan]
+        left_out = [i for i in wanted if i not in plan]
+        rows = {p.id: p for p in s.exec(select(Photo).where(Photo.id.in_(left_out))).all()} if left_out else {}
+        skipped = [
+            {
+                "photo_id": i,
+                "name": PurePosixPath(rows[i].rel_path).name if i in rows else "",
+                # Not in the plan but still here and not missing: a duplicate whose group keeps another copy.
+                "reason": DUPLICATE if i in rows and not rows[i].missing and rows[i].dup_group_id is not None else NOT_FOUND,
+            }
+            for i in left_out
+        ]
     chosen = [plan[i] for i in wanted if i in plan]
     fix = run_fixity(NULL_CTX, photo_ids=[it.photo_id for it in chosen])
     bad = set(fix["changed"]) | set(fix["missing"])  # rel paths
     items: dict[int, ExportItem] = {}
     for it in chosen:
         if it.rel_path in bad:
-            skipped.append({"photo_id": it.photo_id, "reason": "original failed the fixity check"})
+            skipped.append({"photo_id": it.photo_id, "name": PurePosixPath(it.rel_path).name, "reason": CHANGED})
         else:
             items[it.photo_id] = it
     token = secrets.token_urlsafe(18)

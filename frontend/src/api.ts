@@ -41,7 +41,7 @@ export type ReviewGroup = S["ReviewGroup"];
 export type ExportSelection = {
   token: string;
   files: { photo_id: number; path: string }[];
-  skipped: { photo_id: number; reason: string }[];
+  skipped: { photo_id: number; name: string; reason: string }[];
 };
 
 export type ListParams = {

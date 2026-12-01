@@ -63,7 +63,8 @@ function pillPlace(): React.CSSProperties {
   if (top) {
     const r = top.getBoundingClientRect();
     const cs = getComputedStyle(top);
-    const menu = top.querySelector(".t-top__menu")?.getBoundingClientRect();
+    // Clear of the buttons on the right: Export and Show all on the Photos tab, else the ⋯ button.
+    const menu = (top.querySelector(".t-top__actions") ?? top.querySelector(".t-top__menu"))?.getBoundingClientRect();
     const from = r.left + 8, to = (menu ? menu.left : r.right) - 8;
     const mid = (r.top + parseFloat(cs.paddingTop) + r.bottom - parseFloat(cs.paddingBottom)) / 2;
     return { top: mid, left: (from + to) / 2, maxWidth: to - from, transform: "translate(-50%, -50%)" };

@@ -37,14 +37,20 @@ const NOTHING = new Set<number>();
 // Scroll position per list, so coming back from a photo lands where you were.
 const scrollMemory = new Map<string, number>();
 
+/** The photos a Photos grid shows: one page of 20 (`page` given), or the whole list (a person's page,
+ *  or Show all). The top bar's Export uses it too, so it exports exactly what's on screen. */
+export function useShownPhotos(list: ListParams, page: number | undefined, enabled = true) {
+  const whole = usePhotos(list, enabled && !page);
+  const paged = usePhotoPage(list, page ?? 1, enabled && !!page);
+  return page ? paged : whole;
+}
+
 /** The photo grid. A tap (or press and hold) opens the photo; dating, events and rotating happen
  *  there, not here. `bare`: a person's (or twins') page, with its own header: no filter bar. */
 export function Photos({ list, bare, page }: { list: ListParams; bare?: boolean; page?: number }) {
-  // The Photos tab fetches only the 20 photos it shows (`page` given); a person's page shows (and
-  // fetches) them all.
-  const whole = usePhotos(list, !page);
-  const paged = usePhotoPage(list, page ?? 1, !!page);
-  const photos = page ? paged : whole;
+  // The Photos tab fetches only the 20 photos it shows (`page` given); a person's page, and Show all,
+  // show (and fetch) them all.
+  const photos = useShownPhotos(list, page);
   const total = photos.data?.total ?? 0;
   const pages = page ? Math.max(1, Math.ceil(total / PAGE_SIZE)) : 1;
   const current = page ? Math.min(page, pages) : 1;

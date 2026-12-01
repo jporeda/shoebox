@@ -30,7 +30,7 @@ def test_selected_copies_are_built_and_the_originals_are_untouched(album_tree, e
         assert r.status_code == 200
         body = r.json()
         assert sorted(f["photo_id"] for f in body["files"]) == sorted(chosen)
-        assert body["skipped"] == [{"photo_id": 999999, "reason": export_selection.NOT_EXPORTABLE}]
+        assert body["skipped"] == [{"photo_id": 999999, "name": "", "reason": export_selection.NOT_FOUND}]
         for f in body["files"]:
             copy = client.get(f"/api/export/selections/{body['token']}/photos/{f['photo_id']}")
             assert copy.status_code == 200
