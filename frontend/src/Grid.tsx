@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { albumLabel, imgUrl, type ListParams, type PhotoSummary } from "./api";
 import { FiltersButton, SidebarDrawer } from "./Drawer";
 import { DateEventEditor, PlaceEditor } from "./Editor";
+import { ExportDialog } from "./ExportDialog";
 import { useGridPinch } from "./gridPinch";
 import { NewGrid, useNewGrid } from "./GridNew";
 import { useAlbums, useDrawer, useEventInstances, useLongPress, usePhone, usePhotos, useTouch, useUpdatePhotos, useYears } from "./hooks";
@@ -350,9 +351,20 @@ function Tile({
 // Scroll position of each grid list (by its URL query), so coming back from a photo returns to it.
 const scrollMemory = new Map<string, number>();
 
+/** A filter that matches more photos than this opens on the first SHOW_ALL_WARN; "Show all" loads the rest. */
+export const SHOW_ALL_WARN = 100;
+const SHOW_ALL_MAX = 50000; // the server's most photos in one list
+
 export function Grid({ list }: { list: ListParams }) {
-  const photos = usePhotos(list);
+  const filterKey = JSON.stringify(list);
+  const count = usePhotos({ ...list, limit: 1 }); // only the total, to decide whether to cap the list
+  const total = count.data?.total ?? 0;
+  const [allFor, setAllFor] = useState<string | null>(null);
+  const showingAll = allFor === filterKey;
+  const capped = !showingAll && total > SHOW_ALL_WARN;
+  const photos = usePhotos({ ...list, limit: capped ? SHOW_ALL_WARN : SHOW_ALL_MAX });
   const items = photos.data?.items ?? [];
+  const [showExport, setShowExport] = useState(false);
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const anchor = useRef<number | null>(null);
   const update = useUpdatePhotos();
@@ -473,6 +485,13 @@ export function Grid({ list }: { list: ListParams }) {
     return () => window.removeEventListener("keydown", onKey);
   }, [items, selectedIds, list, update]);
 
+  /** Loading more than SHOW_ALL_WARN photos at once takes a warning first. */
+  function showAll() {
+    const warn = `This filter matches ${total} photos. Loading them all at once can be slow and use a lot of memory.`;
+    if (total > SHOW_ALL_WARN && !window.confirm(`${warn}\n\nLoad all ${total}?`)) return;
+    setAllFor(filterKey);
+  }
+
   return (
     <div className="layout">
       <Sidebar list={list} open={drawerOpen} onClose={() => setDrawerOpen(false)} />
@@ -483,6 +502,16 @@ export function Grid({ list }: { list: ListParams }) {
             {photos.isLoading ? "Loading…" : `${photos.data?.total ?? 0} photos`}
             {selectedIds.length > 0 && ` · ${selectedIds.length} selected`}
           </span>
+          {capped && (
+            <button className="btn btn--ghost" onClick={showAll} title={`Load all ${total} photos in this list`}>
+              Show all {total}…
+            </button>
+          )}
+          {showingAll && total > SHOW_ALL_WARN && (
+            <button className="btn btn--ghost" onClick={() => setAllFor(null)}>
+              Show first {SHOW_ALL_WARN}
+            </button>
+          )}
           <label className="lookswitch" title="Preview of a new, photo-first grid">
             <input type="checkbox" checked={look.on} onChange={look.toggle} /> New grid
           </label>
@@ -506,6 +535,11 @@ export function Grid({ list }: { list: ListParams }) {
           ) : (
             <>
               {selectedIds.length > 0 && (
+                <button className="btn btn--primary" onClick={() => setShowExport(true)}>
+                  Export {selectedIds.length}…
+                </button>
+              )}
+              {selectedIds.length > 0 && (
                 <button className="btn btn--ghost" onClick={() => setSelected(new Set())}>
                   Clear selection
                 </button>
@@ -528,6 +562,7 @@ export function Grid({ list }: { list: ListParams }) {
           )}
         </div>
         <ActiveFilters list={list} />
+        {showExport && <ExportDialog photoIds={selectedIds} onClose={() => setShowExport(false)} />}
         {photos.isError && <div className="error">{String(photos.error)}</div>}
         {!photos.isLoading && items.length === 0 && (
           <div className="empty">

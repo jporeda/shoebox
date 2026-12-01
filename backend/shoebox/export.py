@@ -401,6 +401,24 @@ def _bake_rotation(src: Path, tmp: Path, it: ExportItem) -> tuple[bool, int | No
     return False, ORIENTATION_FROM_ROT[total]
 
 
+def write_copy(et: ExifTool, root: Path, it: ExportItem, tmp: Path, dest: Path, tz: str) -> bool:
+    """Write one embedded-metadata copy of an original to dest (through tmp). Returns whether the
+    rotation was baked into the pixels (otherwise the Orientation tag carries it)."""
+    baked, orient = _bake_rotation(root / it.rel_path, tmp, it)
+    args = tag_args(it, tz, dest.suffix.lower())
+    if orient is not None:
+        args.insert(0, f"-Orientation#={orient}")
+    args.append(f"-XMP-shoebox:RotationBaked={'True' if baked else 'False'}")
+    if baked:
+        args += region_args(it, it.rotation, _dims(it, it.rotation))
+    else:
+        raw = -ROT_FROM_ORIENTATION.get(it.exif_orientation, 0)
+        args += region_args(it, raw, _dims(it, raw))
+    et.write(tmp, ["-charset", "iptc=UTF8", *args])
+    os.replace(tmp, dest)
+    return baked
+
+
 def run_export(ctx: JobContext = NULL_CTX, sidecars: bool = True) -> dict:
     settings = get_settings()
     root = settings.photos_root
@@ -444,18 +462,7 @@ def run_export(ctx: JobContext = NULL_CTX, sidecars: bool = True) -> dict:
             dest.parent.mkdir(parents=True, exist_ok=True)
             tmp = dest.with_name(f".{dest.name}.tmp{dest.suffix}")
             try:
-                baked, orient = _bake_rotation(root / it.rel_path, tmp, it)
-                args = tag_args(it, settings.export_tz_offset, dest.suffix.lower())
-                if orient is not None:
-                    args.insert(0, f"-Orientation#={orient}")
-                args.append(f"-XMP-shoebox:RotationBaked={'True' if baked else 'False'}")
-                if baked:
-                    args += region_args(it, it.rotation, _dims(it, it.rotation))
-                else:
-                    raw = -ROT_FROM_ORIENTATION.get(it.exif_orientation, 0)
-                    args += region_args(it, raw, _dims(it, raw))
-                et.write(tmp, ["-charset", "iptc=UTF8", *args])
-                os.replace(tmp, dest)
+                baked = write_copy(et, root, it, tmp, dest, settings.export_tz_offset)
                 new_index[key] = {"path": name, "sig": sig}
                 if not baked and it.rotation:
                     not_baked.append(it.rel_path)

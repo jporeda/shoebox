@@ -37,6 +37,12 @@ export type PlaceName = S["PlaceNameOut"];
 export type PlaceKind = PlaceName["kind"];
 export type BatchOut = S["BatchOut"];
 export type ReviewGroup = S["ReviewGroup"];
+/** A planned export: a token, the copies (folder path and file name each), and photos left out with why. */
+export type ExportSelection = {
+  token: string;
+  files: { photo_id: number; path: string }[];
+  skipped: { photo_id: number; reason: string }[];
+};
 
 export type ListParams = {
   album_id?: number;
@@ -115,6 +121,11 @@ export const api = {
   albums: () => call<Album[]>("/albums"),
   /** A list of photos; `offset` / `limit` for one page of it, `around` for the page holding a photo. */
   photos: (p: ListParams & { offset?: number; limit?: number; around?: number }) => call<PhotoPage>(`/photos${qs(p)}`),
+  /** Plan an export of these photos; each copy is then fetched by exportCopyUrl (or all at once, exportZipUrl). */
+  exportSelection: (photo_ids: number[]) =>
+    call<ExportSelection>("/export/selections", { method: "POST", body: JSON.stringify({ photo_ids }) }),
+  exportCopyUrl: (token: string, photo_id: number) => `/api/export/selections/${token}/photos/${photo_id}`,
+  exportZipUrl: (token: string) => `/api/export/selections/${token}/zip`,
   photo: (id: number) => call<PhotoDetail>(`/photos/${id}`),
   update: (body: BulkUpdate) => call<BulkResult>("/photos", { method: "PATCH", body: JSON.stringify(body) }),
   keeper: (id: number) => call<PhotoDetail>(`/photos/${id}/keeper`, { method: "POST" }),

@@ -10,6 +10,7 @@ from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import FileResponse
+from starlette.background import BackgroundTask
 from pydantic import BaseModel, Field
 from sqlalchemy import case, func
 from sqlmodel import Session, col, select
@@ -1077,3 +1078,57 @@ def stats(s: Session = Depends(get_session)):
         ).one(),
         albums=s.exec(select(func.count()).select_from(Album).where(Album.missing == False)).one(),  # noqa: E712
     )
+
+
+class ExportSelectionIn(BaseModel):
+    photo_ids: list[int] = Field(min_length=1, max_length=50000)
+
+
+class ExportCopyOut(BaseModel):
+    photo_id: int
+    path: str  # folder and file name for the copy, e.g. "1985/1985-06-01_0000_Album_IMG_1.jpg"
+
+
+class ExportSkipOut(BaseModel):
+    photo_id: int
+    reason: str
+
+
+class ExportSelectionOut(BaseModel):
+    token: str
+    files: list[ExportCopyOut]
+    skipped: list[ExportSkipOut]
+
+
+@router.post("/export/selections", response_model=ExportSelectionOut)
+def start_export_selection(body: ExportSelectionIn):
+    from . import export_selection
+
+    started = export_selection.start(body.photo_ids)
+    return ExportSelectionOut(
+        token=started.token,
+        files=[ExportCopyOut(**f) for f in started.files],
+        skipped=[ExportSkipOut(**k) for k in started.skipped],
+    )
+
+
+@router.get("/export/selections/{token}/photos/{photo_id}")
+def export_selection_copy(token: str, photo_id: int):
+    from . import export_selection
+
+    try:
+        path = export_selection.copy(token, photo_id)
+    except export_selection.SelectionGone as exc:
+        raise HTTPException(404, "this export has expired or was not found; start it again") from exc
+    return FileResponse(path, filename=path.name, background=BackgroundTask(export_selection.discard, path))
+
+
+@router.get("/export/selections/{token}/zip")
+def export_selection_zip(token: str):
+    from . import export_selection
+
+    try:
+        path = export_selection.zip_all(token)
+    except export_selection.SelectionGone as exc:
+        raise HTTPException(404, "this export has expired or was not found; start it again") from exc
+    return FileResponse(path, filename="shoebox-export.zip", background=BackgroundTask(export_selection.discard, path))

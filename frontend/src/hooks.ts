@@ -103,7 +103,7 @@ export function useSaveOnLeave(save: (value: string, leaving: boolean) => void, 
   };
 }
 
-export const usePhotos = (list: ListParams, enabled = true) =>
+export const usePhotos = (list: ListParams & { limit?: number }, enabled = true) =>
   useQuery({ queryKey: ["photos", list], queryFn: () => api.photos(list), placeholderData: (prev) => prev, enabled });
 
 /** Photos a page, where a list is shown a page at a time (the touch app's Photos tab). */
